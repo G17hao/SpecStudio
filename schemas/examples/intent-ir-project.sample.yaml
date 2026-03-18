@@ -1,0 +1,384 @@
+﻿meta:
+  id: project.intent.intent-ir
+  name: Intent IR 项目意图定义
+  version: 0.1.0
+  protocolVersion: 0.1.0
+  status: draft
+  owners:
+    - founder
+    - tech-lead
+  createdAt: 2026-03-19
+  updatedAt: 2026-03-19
+  sources:
+    - discussion-history
+    - repo-docs
+    - llm-modeling-session
+  extensions:
+    - product-design
+    - developer-tooling
+
+goals:
+  - id: goal.establish-intent-layer
+    type: goal
+    title: 建立设计意图的上游工程表示
+    description: 为软件项目建立一层位于自然语言与代码之间的稳定工程表示，使设计意图可以被人类、LLM 和工具链共同消费。
+    status: active
+    priority: p0
+    origin: user
+    maturity: confirmed
+    confirmation: user-confirmed
+    successCriteria:
+      - 项目能够用统一协议描述目标、对象、约束、行为、验收和决策
+      - 这层表示可被文档层和结构层共同承载
+    verification:
+      - acceptance.project-can-be-modeled
+
+  - id: goal.dual-layer-representation
+    type: goal
+    title: 建立可读文档层与结构清单层双表示
+    description: 让同一份设计意图既能以人类友好的方式协作，也能以机器稳定的方式校验、同步和生成。
+    status: active
+    priority: p0
+    origin: user
+    maturity: confirmed
+    confirmation: user-confirmed
+    successCriteria:
+      - 同一份项目意图同时存在 Markdown 文档层与 YAML 结构层实例
+      - 两层之间存在明确映射与同步规则
+    verification:
+      - acceptance.dual-layer-syncable
+
+  - id: goal.validate-intent-driven-dev
+    type: goal
+    title: 验证 Intent IR 可作为开发流程底座
+    description: 验证设计意图是否能成为软件开发流程中的稳定上游事实，而不只是讨论材料。
+    status: active
+    priority: p0
+    origin: user
+    maturity: reviewed
+    confirmation: user-confirmed
+    successCriteria:
+      - 至少形成一版协议、schema、映射规则、同步规则和 MVP 方案
+      - 能继续演进为最小同步器 CLI 原型
+    verification:
+      - acceptance.milestone-doc-set-complete
+      - acceptance.sync-loop-design-complete
+
+domainObjects:
+  - id: object.readable-intent-document
+    type: domain-object
+    name: 可读文档层
+    kind: artifact
+    description: 面向人类协作的意图表达载体，适合讨论、评审和直接修改。
+    status: active
+    origin: user
+    maturity: confirmed
+    confirmation: user-confirmed
+    attributes:
+      - name: markdownPath
+        valueType: string
+        required: true
+      - name: sectionOrder
+        valueType: array
+        required: true
+      - name: semanticAnchors
+        valueType: array
+        required: true
+    lifecycle:
+      - drafted
+      - reviewed
+      - synced
+
+  - id: object.structured-intent-manifest
+    type: domain-object
+    name: 结构清单层
+    kind: artifact
+    description: 面向机器处理的 canonical state，承载字段、关系、验证和同步锚点。
+    status: active
+    origin: llm-inferred
+    confidence: 0.96
+    maturity: reviewed
+    confirmation: user-confirmed
+    attributes:
+      - name: schemaPath
+        valueType: string
+        required: true
+      - name: sections
+        valueType: array
+        required: true
+      - name: itemIds
+        valueType: array
+        required: true
+      - name: metadata
+        valueType: object
+        required: true
+    lifecycle:
+      - drafted
+      - normalized
+      - synced
+      - compilable
+
+  - id: object.intent-synchronizer
+    type: domain-object
+    name: 同步器
+    kind: service
+    description: 负责在可读文档层与结构清单层之间建立双向同步、差异比较和提案输出。
+    status: draft
+    origin: llm-inferred
+    confidence: 0.91
+    maturity: proposed
+    confirmation: unconfirmed
+    attributes:
+      - name: parser
+        valueType: module
+        required: true
+      - name: matcher
+        valueType: module
+        required: true
+      - name: differ
+        valueType: module
+        required: true
+      - name: merger
+        valueType: module
+        required: true
+    lifecycle:
+      - designed
+      - prototyped
+      - validated
+
+invariants:
+  - id: invariant.ids-stable-across-layers
+    type: invariant
+    title: 条目标识在两层之间必须稳定
+    description: 同一语义条目在可读文档层与结构清单层之间同步时，必须保持稳定标识。
+    status: active
+    severity: critical
+    verification:
+      - acceptance.ids-remain-stable
+
+  - id: invariant.structured-layer-canonical
+    type: invariant
+    title: 结构清单层是机器 canonical state
+    description: 进入稳定工程阶段后，结构清单层应作为机器处理、校验、生成和 diff 的 canonical state。
+    status: active
+    severity: high
+    verification:
+      - acceptance.structured-layer-used-for-sync
+
+  - id: invariant.high-risk-changes-reviewed
+    type: invariant
+    title: 高风险变更必须进入确认流
+    description: 涉及不变量、接口契约、兼容性要求和关键目标的变更，不得静默自动同步。
+    status: active
+    severity: high
+    verification:
+      - acceptance.high-risk-change-proposal
+
+behaviors:
+  - id: behavior.bootstrap-project-intent
+    type: behavior
+    title: 从讨论材料生成项目意图初稿
+    trigger: 用户给出方向性讨论、产品定义和协议草案
+    flow:
+      - 抽取目标、对象、规则和验收
+      - 形成可读文档层初稿
+      - 形成结构清单层初稿
+      - 记录来源、成熟度和确认状态
+    failureMode:
+      - 当语义无法唯一确定时，不直接伪造结构结论
+    rollback:
+      - 不稳定条目必须退回提案态，而不是伪装为已确认
+    status: active
+
+  - id: behavior.sync-two-layers
+    type: behavior
+    title: 同步文档层与结构层
+    trigger: 用户或 Agent 修改任一层表示
+    flow:
+      - 解析输入
+      - 匹配条目
+      - 生成 diff
+      - 自动应用低风险变更
+      - 输出高风险提案
+    failureMode:
+      - 当标识冲突或语义冲突无法自动裁决时，进入冲突状态
+    rollback:
+      - 不得在未确认的情况下覆盖 canonical state
+    status: draft
+
+constraints:
+  - id: constraint.cli-first-mvp
+    type: scope-constraint
+    description: 第一阶段以协议、示例、同步规则和 CLI 原型为主，不优先做图形化编辑器。
+    metric: mvp_scope
+    threshold: cli-before-gui
+    priority: p0
+    verification:
+      - acceptance.mvp-scope-controlled
+    status: active
+
+  - id: constraint.minimal-sync-scope
+    type: scope-constraint
+    description: 第一阶段只覆盖可读层、结构层、diff、同步提案和基础校验，不追求全领域和全自动生成。
+    metric: sync_scope
+    threshold: minimal-loop-only
+    priority: p0
+    verification:
+      - acceptance.sync-loop-design-complete
+    status: active
+
+interfaces:
+  - id: interface.intent-cli
+    type: interface
+    name: Intent CLI
+    kind: cli
+    contract: 提供最小命令面，用于解析、比较、同步、校验和提案输出。
+    inputs:
+      - name: readableDocumentPath
+        type: string
+        description: 可读文档层文件路径
+      - name: structuredManifestPath
+        type: string
+        description: 结构清单层文件路径
+      - name: command
+        type: string
+        description: parse、diff、sync、validate、propose 之一
+    outputs:
+      - name: normalizedState
+        type: object
+        description: 归一化后的内部状态
+      - name: diffReport
+        type: object
+        description: 条目级与字段级差异
+      - name: proposals
+        type: array
+        description: 待确认的高风险变更提案
+    versioning: 优先保持命令语义稳定，再逐步扩展参数面
+    compatibility: 小版本升级不得破坏已有 sample 和同步流程
+    status: draft
+
+acceptance:
+  - id: acceptance.project-can-be-modeled
+    type: acceptance
+    title: 项目可以被 Intent IR 自描述
+    method: 文档审查与示例验证
+    expectedResult: 当前项目本身可以用可读文档层和结构清单层完整表达。
+    linkedItems:
+      - goal.establish-intent-layer
+    status: active
+
+  - id: acceptance.dual-layer-syncable
+    type: acceptance
+    title: 双层表示可被规则化映射与同步
+    method: 映射文档审查与同步规则审查
+    expectedResult: 两层之间存在明确的字段映射和同步规则，且不会互相漂移为独立事实源。
+    linkedItems:
+      - goal.dual-layer-representation
+      - behavior.sync-two-layers
+    status: active
+
+  - id: acceptance.milestone-doc-set-complete
+    type: acceptance
+    title: 文档里程碑集已完成
+    method: 仓库文档检查
+    expectedResult: 仓库中已包含协议、架构、映射、同步、产品定义和 MVP 文档。
+    linkedItems:
+      - goal.validate-intent-driven-dev
+    status: active
+
+  - id: acceptance.sync-loop-design-complete
+    type: acceptance
+    title: 最小同步闭环设计已完成
+    method: 架构文档检查
+    expectedResult: 仓库中已存在最小同步器设计，并明确输入、输出、模块和数据流。
+    linkedItems:
+      - goal.validate-intent-driven-dev
+      - constraint.minimal-sync-scope
+    status: active
+
+  - id: acceptance.high-risk-change-proposal
+    type: acceptance
+    title: 高风险变更会进入提案流
+    method: 同步规则审查
+    expectedResult: 关键不变量、接口契约和兼容性要求不会被静默自动覆盖。
+    linkedItems:
+      - invariant.high-risk-changes-reviewed
+    status: active
+
+  - id: acceptance.ids-remain-stable
+    type: acceptance
+    title: 同步时保持标识稳定
+    method: 同步策略检查
+    expectedResult: 同步时以稳定 id 作为主锚点，不因为文案重写而改变语义身份。
+    linkedItems:
+      - invariant.ids-stable-across-layers
+    status: active
+
+  - id: acceptance.structured-layer-used-for-sync
+    type: acceptance
+    title: 结构层被视为 canonical state
+    method: 同步规则检查
+    expectedResult: 同步流程明确将结构层作为机器 canonical state，而不是让文档层和结构层各自独立演化。
+    linkedItems:
+      - invariant.structured-layer-canonical
+    status: active
+
+  - id: acceptance.mvp-scope-controlled
+    type: acceptance
+    title: MVP 范围受控
+    method: MVP 文档检查
+    expectedResult: 第一阶段优先做最小闭环，不提前扩展到图形编辑器、多云协作和完整代码生成。
+    linkedItems:
+      - constraint.cli-first-mvp
+    status: active
+
+decisions:
+  - id: decision.dual-layer-model
+    type: decision
+    title: 采用双层表示，而不是只保留单一文档形态
+    context: 纯文档更适合人协作，纯结构更适合机器处理，单层方案难以同时满足两者。
+    decision: 同时维护可读文档层和结构清单层，并通过同步器保持一致。
+    tradeoffs:
+      - 增加同步复杂度，但换来协作体验与机器稳定性兼得
+    status: active
+
+  - id: decision.protocol-before-editor
+    type: decision
+    title: 第一阶段优先做协议与同步底座
+    context: 如果协议、映射和同步规则不稳定，先做编辑器只会把错误固化进界面层。
+    decision: 先完成协议、示例、映射规则、同步规则和最小同步器设计，再进入 CLI 原型和编辑器阶段。
+    tradeoffs:
+      - 前期看起来偏文档和规范驱动，但能降低后期返工风险
+    status: active
+
+  - id: decision.single-language-default
+    type: decision
+    title: 默认单语内容，双语作为可选能力
+    context: 强模型的翻译和改写能力足以支撑展示层多语言，不应把多语言维护成本默认压到协议层。
+    decision: 默认维护单一 canonical 内容语言，需要时再扩展多语言内容字段。
+    tradeoffs:
+      - 降低维护成本，但要求展示层具备较好的语言适配能力
+    status: active
+
+openIssues:
+  - id: issue.build-cli-next
+    type: open-issue
+    title: 最小同步器是否直接进入 TypeScript CLI 原型
+    description: 当前已完成文档层闭环设计，下一步是否直接进入 CLI 原型实现仍待确认。
+    kind: execution
+    blocking: false
+    neededInput:
+      - 当前阶段是否优先代码验证而不是继续扩规范
+    owner: founder
+    status: draft
+
+  - id: issue.extension-pack-timing
+    type: open-issue
+    title: 扩展包机制的第一版是否要尽早实现
+    description: Core 已形成基础骨架，但 Domain Extension 的实际加载和注册机制尚未实现。
+    kind: scope
+    blocking: false
+    neededInput:
+      - 是否在同步器 MVP 后立即进入扩展系统实现
+    owner: tech-lead
+    status: draft
