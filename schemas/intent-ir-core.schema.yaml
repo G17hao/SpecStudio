@@ -1,0 +1,420 @@
+﻿$schemaVersion: 0.1.0
+kind: IntentIRCoreSchema
+id: schema.intent-ir-core
+name: Intent IR Core Schema Draft
+version: 0.1.0
+
+summary: >-
+  A draft schema for the generic Intent IR Core. This file is intentionally
+  pragmatic rather than fully formal JSON Schema. It defines the canonical
+  structure, required sections, common item fields, and maturity-oriented
+  metadata expected by downstream tools.
+
+types:
+  localizedText:
+    description: Single-language string or multi-language map.
+    forms:
+      - type: string
+      - type: object
+        additionalProperties:
+          type: string
+
+  link:
+    required:
+      - relation
+      - target
+    properties:
+      relation:
+        type: string
+        enum:
+          - refines
+          - constrains
+          - verified_by
+          - impacts
+          - derived_from
+          - conflicts_with
+          - realized_by
+          - supersedes
+          - depends_on
+          - documents
+      target:
+        type: string
+      note:
+        $ref: '#/types/localizedText'
+
+  commonItem:
+    required:
+      - id
+      - type
+      - status
+    properties:
+      id:
+        type: string
+      type:
+        type: string
+      title:
+        $ref: '#/types/localizedText'
+      description:
+        $ref: '#/types/localizedText'
+      status:
+        type: string
+        enum:
+          - draft
+          - active
+          - blocked
+          - deprecated
+          - archived
+      priority:
+        type: string
+        enum:
+          - p0
+          - p1
+          - p2
+          - p3
+      rationale:
+        $ref: '#/types/localizedText'
+      source:
+        type: array
+        items:
+          type: string
+      links:
+        type: array
+        items:
+          $ref: '#/types/link'
+      verification:
+        type: array
+        items:
+          type: string
+      origin:
+        type: string
+        enum:
+          - user
+          - llm-inferred
+          - code-extracted
+          - template-derived
+          - system-derived
+      confidence:
+        type: number
+        minimum: 0
+        maximum: 1
+      maturity:
+        type: string
+        enum:
+          - sketch
+          - proposed
+          - reviewed
+          - confirmed
+          - compilable
+      assumptions:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      alternatives:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      confirmation:
+        type: string
+        enum:
+          - unconfirmed
+          - user-confirmed
+          - team-confirmed
+          - system-derived
+      openQuestions:
+        type: array
+        items:
+          type: string
+      conflictNotes:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+
+sections:
+  meta:
+    required:
+      - id
+      - name
+      - version
+      - protocolVersion
+      - status
+    properties:
+      id:
+        type: string
+      name:
+        $ref: '#/types/localizedText'
+      version:
+        type: string
+      protocolVersion:
+        type: string
+      status:
+        type: string
+        enum:
+          - draft
+          - active
+          - deprecated
+          - archived
+      owners:
+        type: array
+        items:
+          type: string
+      createdAt:
+        type: string
+      updatedAt:
+        type: string
+      sources:
+        type: array
+        items:
+          type: string
+      extensions:
+        type: array
+        items:
+          type: string
+
+  goals:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - title
+      - description
+      - priority
+    extraProperties:
+      successCriteria:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      nonGoals:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+
+  domainObjects:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - name
+      - kind
+    extraProperties:
+      name:
+        $ref: '#/types/localizedText'
+      kind:
+        type: string
+      attributes:
+        type: array
+        items:
+          type: object
+          required:
+            - name
+          properties:
+            name:
+              type: string
+            valueType:
+              type: string
+            required:
+              type: boolean
+            description:
+              $ref: '#/types/localizedText'
+      relations:
+        type: array
+        items:
+          $ref: '#/types/link'
+      lifecycle:
+        type: array
+        items:
+          type: string
+
+  invariants:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - title
+      - description
+      - verification
+    extraProperties:
+      scope:
+        type: string
+      severity:
+        type: string
+        enum:
+          - low
+          - medium
+          - high
+          - critical
+
+  behaviors:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - trigger
+      - flow
+    extraProperties:
+      trigger:
+        $ref: '#/types/localizedText'
+      preconditions:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      flow:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      postconditions:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      sideEffects:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      failureMode:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      rollback:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+
+  constraints:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - type
+      - description
+    extraProperties:
+      metric:
+        type: string
+      threshold:
+        type: string
+
+  interfaces:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - name
+      - kind
+    extraProperties:
+      name:
+        $ref: '#/types/localizedText'
+      kind:
+        type: string
+      inputs:
+        type: array
+        items:
+          type: object
+          required:
+            - name
+          properties:
+            name:
+              type: string
+            type:
+              type: string
+            description:
+              $ref: '#/types/localizedText'
+      outputs:
+        type: array
+        items:
+          type: object
+          required:
+            - name
+          properties:
+            name:
+              type: string
+            type:
+              type: string
+            description:
+              $ref: '#/types/localizedText'
+      contract:
+        $ref: '#/types/localizedText'
+      versioning:
+        $ref: '#/types/localizedText'
+      compatibility:
+        $ref: '#/types/localizedText'
+
+  acceptance:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - title
+      - method
+      - expectedResult
+    extraProperties:
+      method:
+        $ref: '#/types/localizedText'
+      coverage:
+        type: array
+        items:
+          type: string
+      expectedResult:
+        $ref: '#/types/localizedText'
+      linkedItems:
+        type: array
+        items:
+          type: string
+
+  decisions:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - title
+      - decision
+    extraProperties:
+      context:
+        $ref: '#/types/localizedText'
+      decision:
+        $ref: '#/types/localizedText'
+      tradeoffs:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      risk:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+
+  openIssues:
+    item:
+      allOf:
+        - $ref: '#/types/commonItem'
+    requiredFields:
+      - title
+      - description
+    extraProperties:
+      kind:
+        type: string
+      blocking:
+        type: boolean
+      neededInput:
+        type: array
+        items:
+          $ref: '#/types/localizedText'
+      owner:
+        type: string
+
+requiredSections:
+  - meta
+  - goals
+  - domainObjects
+  - invariants
+  - behaviors
+  - constraints
+  - interfaces
+  - acceptance
+  - decisions
+  - openIssues
+
+compilationReadiness:
+  description: Conditions recommended before enabling downstream code or config generation.
+  rules:
+    - All p0 goals must have at least one linked acceptance item.
+    - All critical invariants must define verification.
+    - All interfaces must define versioning and compatibility.
+    - All high-risk items should be confirmed or team-confirmed.
+    - No blocking open issue should remain unresolved.

@@ -1,0 +1,215 @@
+﻿meta:
+  id: project.intent.sample.todo-app
+  name:
+    zh-CN: 示例待办应用意图定义
+    en-US: Sample Todo App Intent Definition
+  version: 0.1.0
+  protocolVersion: 0.1.0
+  status: draft
+  owners:
+    - product-owner
+    - tech-lead
+  createdAt: 2026-03-19
+  updatedAt: 2026-03-19
+  sources:
+    - user-request
+    - llm-modeling-session
+  extensions:
+    - web-app-core
+
+goals:
+  - id: goal.fast-task-capture
+    type: goal
+    title:
+      zh-CN: 快速记录待办事项
+      en-US: Capture tasks quickly
+    description:
+      zh-CN: 用户应能够在最少交互下创建新的待办事项。
+      en-US: Users should be able to create a new task with minimal interaction.
+    status: active
+    priority: p0
+    origin: user
+    maturity: confirmed
+    confirmation: user-confirmed
+    successCriteria:
+      - zh-CN: 新建操作在一个主界面内完成
+        en-US: Task creation is completed within a single primary screen
+    verification:
+      - acceptance.create-task-flow
+
+domainObjects:
+  - id: object.task
+    type: domain-object
+    name:
+      zh-CN: 待办事项
+      en-US: Task
+    kind: entity
+    description:
+      zh-CN: 表示用户需要跟踪的一项工作。
+      en-US: Represents a unit of work tracked by the user.
+    status: active
+    origin: llm-inferred
+    confidence: 0.92
+    maturity: reviewed
+    confirmation: user-confirmed
+    attributes:
+      - name: id
+        valueType: string
+        required: true
+      - name: title
+        valueType: string
+        required: true
+      - name: completed
+        valueType: boolean
+        required: true
+    lifecycle:
+      - created
+      - active
+      - completed
+
+invariants:
+  - id: invariant.task-id-unique
+    type: invariant
+    title:
+      zh-CN: 待办事项标识必须唯一
+      en-US: Task identifiers must be unique
+    description:
+      zh-CN: 每个待办事项都必须有稳定且唯一的标识。
+      en-US: Each task must have a stable and unique identifier.
+    status: active
+    severity: high
+    verification:
+      - acceptance.unique-id-check
+
+behaviors:
+  - id: behavior.create-task
+    type: behavior
+    title:
+      zh-CN: 创建待办事项
+      en-US: Create task
+    trigger:
+      zh-CN: 用户提交新待办表单
+      en-US: User submits the new task form
+    flow:
+      - zh-CN: 校验输入
+        en-US: Validate input
+      - zh-CN: 生成任务标识
+        en-US: Generate task identifier
+      - zh-CN: 保存任务并更新列表
+        en-US: Persist the task and update the list
+    failureMode:
+      - zh-CN: 当标题为空时拒绝创建
+        en-US: Reject creation when title is empty
+    rollback:
+      - zh-CN: 保存失败时不得产生半完成任务
+        en-US: No partial task should remain when persistence fails
+    status: active
+
+constraints:
+  - id: constraint.create-task-latency
+    type: performance-constraint
+    description:
+      zh-CN: 创建待办事项的响应时间应保持在可接受范围内。
+      en-US: Task creation latency should remain within an acceptable range.
+    metric: task_create_latency_ms
+    threshold: p95 < 200ms
+    priority: p1
+    verification:
+      - acceptance.create-task-performance
+    status: active
+
+interfaces:
+  - id: interface.task-service
+    type: interface
+    name:
+      zh-CN: 任务服务接口
+      en-US: Task service interface
+    kind: api
+    contract:
+      zh-CN: 提供创建、查询和完成待办事项的接口。
+      en-US: Provides APIs to create, query, and complete tasks.
+    inputs:
+      - name: createTaskRequest
+        type: object
+        description:
+          zh-CN: 创建待办事项的请求体
+          en-US: Request payload for creating a task
+    outputs:
+      - name: task
+        type: object
+        description:
+          zh-CN: 创建后的待办事项对象
+          en-US: The created task object
+    versioning:
+      zh-CN: 采用语义化版本管理
+      en-US: Uses semantic versioning
+    compatibility:
+      zh-CN: 次版本升级不得破坏现有客户端
+      en-US: Minor version upgrades must remain backward compatible for existing clients
+    status: active
+
+acceptance:
+  - id: acceptance.create-task-flow
+    type: acceptance
+    title:
+      zh-CN: 用户可以成功创建待办事项
+      en-US: User can create a task successfully
+    method:
+      zh-CN: 端到端测试
+      en-US: End-to-end test
+    expectedResult:
+      zh-CN: 提交合法标题后，任务出现在列表顶部
+      en-US: After submitting a valid title, the task appears at the top of the list
+    linkedItems:
+      - goal.fast-task-capture
+      - behavior.create-task
+    status: active
+
+  - id: acceptance.unique-id-check
+    type: acceptance
+    title:
+      zh-CN: 系统生成的任务标识保持唯一
+      en-US: System-generated task identifiers remain unique
+    method:
+      zh-CN: 单元测试与属性测试
+      en-US: Unit test and property-based test
+    expectedResult:
+      zh-CN: 不会生成重复标识
+      en-US: No duplicate identifiers are generated
+    linkedItems:
+      - invariant.task-id-unique
+    status: active
+
+decisions:
+  - id: decision.use-server-generated-id
+    type: decision
+    title:
+      zh-CN: 使用服务端生成任务标识
+      en-US: Use server-generated task identifiers
+    context:
+      zh-CN: 需要避免客户端离线生成标识时的冲突问题。
+      en-US: We need to avoid conflicts caused by client-side identifier generation.
+    decision:
+      zh-CN: 任务标识由服务端统一生成。
+      en-US: Task identifiers are generated centrally by the service.
+    tradeoffs:
+      - zh-CN: 增加一次服务端依赖，但简化唯一性约束
+        en-US: Adds a service dependency but simplifies uniqueness guarantees
+    status: active
+
+openIssues:
+  - id: issue.offline-support
+    type: open-issue
+    title:
+      zh-CN: 是否需要离线创建能力
+      en-US: Should offline task creation be supported
+    description:
+      zh-CN: 当前方案未覆盖离线场景，需确认是否纳入首版。
+      en-US: The current design does not cover offline creation and requires a product decision.
+    kind: scope
+    blocking: false
+    neededInput:
+      - zh-CN: 产品优先级确认
+        en-US: Product prioritization confirmation
+    owner: product-owner
+    status: draft
