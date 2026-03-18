@@ -1,0 +1,19 @@
+﻿# Intent IR Notes
+
+这个仓库用于沉淀 Intent IR 的通用协议、扩展架构、LLM 协作工作流，以及后续可执行 schema 草案。
+
+## 目录
+
+- `docs/specs/`: 协议规范文档
+- `docs/architecture/`: 架构与工作流设计
+- `docs/articles/`: 讨论性文章
+- `schemas/`: 结构化 schema 与示例
+
+## 当前文档
+
+- `docs/specs/intent-ir-core.md`: 通用 Intent IR Core 协议草案
+- `docs/architecture/intent-ir-core-and-extension-architecture.md`: Core + Domain Extension 架构设计
+- `docs/architecture/llm-roles-and-workflow-in-intent-ir.md`: LLM 在 Intent IR 系统中的角色、权限和工作流
+- `docs/articles/ai-native-development-suite.md`: 关于 AI 原生开发套件的讨论文章
+- `schemas/intent-ir-core.schema.yaml`: Intent IR Core 的 schema 初稿
+- `schemas/examples/intent-ir-core.sample.yaml`: 与 schema 对应的示例实例
