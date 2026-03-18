@@ -10,9 +10,21 @@ summary: >-
   structure, required sections, common item fields, and maturity-oriented
   metadata expected by downstream tools.
 
+contentLanguagePolicy:
+  defaultMode: single-language
+  recommendation: >-
+    Prefer a single canonical content language for most projects. Use localized
+    content maps only when cross-language collaboration or publication requires
+    it.
+  translationStrategy: >-
+    Let the model translate and adapt content at the presentation layer rather
+    than forcing every item to store multiple language variants.
+
 types:
   localizedText:
-    description: Single-language string or multi-language map.
+    description: >-
+      Prefer a single-language string by default. A multi-language map is an
+      optional form for projects that explicitly require multilingual content.
     forms:
       - type: string
       - type: object

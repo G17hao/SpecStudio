@@ -1,0 +1,60 @@
+﻿meta:
+  id: project.intent.minimal.todo-app
+  name: 待办应用最小意图定义
+  version: 0.1.0
+  protocolVersion: 0.1.0
+  status: draft
+
+goals:
+  - id: goal.create-task-quickly
+    type: goal
+    title: 快速创建待办事项
+    description: 用户应能够快速添加新的待办事项。
+    status: active
+    priority: p0
+
+domainObjects:
+  - id: object.task
+    type: domain-object
+    name: 待办事项
+    kind: entity
+    description: 表示用户需要处理的一项任务。
+    status: active
+
+invariants:
+  - id: invariant.task-id-unique
+    type: invariant
+    title: 待办事项标识必须唯一
+    description: 每个待办事项都必须有唯一标识。
+    status: active
+    verification:
+      - acceptance.unique-id-check
+
+behaviors: []
+
+constraints: []
+
+interfaces: []
+
+acceptance:
+  - id: acceptance.create-task-flow
+    type: acceptance
+    title: 用户可以成功创建待办事项
+    method: 端到端测试
+    expectedResult: 输入合法标题后，待办事项会出现在列表中。
+    linkedItems:
+      - goal.create-task-quickly
+    status: active
+
+  - id: acceptance.unique-id-check
+    type: acceptance
+    title: 系统不会生成重复标识
+    method: 单元测试
+    expectedResult: 连续创建多个待办事项时不会出现重复标识。
+    linkedItems:
+      - invariant.task-id-unique
+    status: active
+
+decisions: []
+
+openIssues: []

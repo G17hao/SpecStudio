@@ -333,6 +333,15 @@ Intent IR Core 建议采用“底层字段稳定、上层标签本地化”的�
 
 对于面向人类阅读的内容字段，如 `title`、`description`、`rationale`，协议可以支持多语言内容表示。
 
+但从工程落地角度看，多语言内容不应被视为 Core 的默认要求，而应被视为可选能力。
+
+更务实的建议是：
+
+1. 默认采用单一 canonical 内容语言，降低编辑、审查和 diff 成本
+2. 由大模型在界面层或协作层按需完成高质量翻译
+3. 只有在跨语言团队协作、对外规范发布或术语需要严格双语对照时，再启用多语言内容字段
+4. 因此，协议应优先保证单语场景足够自然，而不是默认要求每条内容都维护双语版本
+
 建议形式示例：
 
 ```yaml
@@ -346,6 +355,8 @@ description:
 ```
 
 如果项目当前只维护一种语言，也可以先使用单字符串，后续再升级为多语言映射。
+
+对于大多数项目，推荐优先使用单字符串形式，把多语言支持留给展示层或后处理流程。
 
 #### 5.3.4 枚举值本地化
 
@@ -534,6 +545,14 @@ Intent IR Core 需要提供一套显式关系语义。
 
 两层之间应当支持双向同步，而不是单向导出。
 
+在内容语言策略上，建议进一步区分：
+
+1. 结构清单层：保持 canonical key 稳定
+2. canonical 内容层：默认使用单一主语言
+3. 展示与协作层：由模型按需翻译、解释和重写
+
+这能避免在协议层过早引入不必要的多语言维护成本。
+
 ## 11. 最小可用范围
 
 如果先做 MVP，建议优先实现以下能力：
@@ -547,6 +566,75 @@ Intent IR Core 需要提供一套显式关系语义。
 7. 条目来源与置信度标记
 8. 成熟度与确认状态管理
 
+### 11.1 新手可用性原则
+
+从协议完整性看，Intent IR Core 确实包含较强的工程建模色彩。如果把全部字段、全部区块和全部元信息一次性暴露给新人，学习成本会偏高，容易产生明显劝退效应。
+
+因此，正确的产品和编辑器设计不应是“让新人直接面对完整协议”，而应是“协议完整保留，但按成熟度逐步暴露复杂度”。
+
+建议遵循以下原则：
+
+1. 新人默认只编辑最少必填区块
+2. 高级字段由系统按需要自动补出或逐步展开
+3. 由 LLM 优先承担结构抽取、关系建立和缺项提示
+4. 用户先确认关键目标、对象、规则和验收，再逐步进入更细的约束和元信息
+
+### 11.2 分级使用模型
+
+建议把 Intent IR 的实际使用分成三层，而不是只提供一个“完整协议视图”。
+
+#### Level 1: Starter
+
+适合新人和早期探索。
+
+建议只要求填写：
+
+1. `meta.id`
+2. `meta.name`
+3. `goals`
+4. `domainObjects`
+5. `invariants`
+6. `acceptance`
+
+这层的重点是让用户先把“做什么、对象是什么、底线是什么、怎么验收”说清楚。
+
+#### Level 2: Structured
+
+适合已经进入方案阶段的项目。
+
+在 Starter 基础上增加：
+
+1. `behaviors`
+2. `constraints`
+3. `interfaces`
+4. `decisions`
+
+这层的重点是补足行为、边界和关键设计取舍。
+
+#### Level 3: Compilable
+
+适合准备进入自动生成、自动验证和多 Agent 协作的项目。
+
+在 Structured 基础上进一步强调：
+
+1. 完整 links
+2. verification 覆盖
+3. origin、confidence、maturity、confirmation
+4. openIssues 清理
+
+这层的重点是把意图定义提升到稳定可编译状态。
+
+### 11.3 设计结论
+
+因此，问题不在于协议本身是否应当足够专业，而在于是否把完整专业复杂度直接压给所有用户。
+
+更合适的方向是：
+
+1. 协议层保持完整
+2. 编辑层提供分级视图
+3. LLM 负责隐藏大部分早期复杂度
+4. 用户随着项目成熟度逐步接触高级字段
+
 ## 12. 示例片段
 
 下面是一个简化示例，展示条目结构而非完整格式。
@@ -554,7 +642,7 @@ Intent IR Core 需要提供一套显式关系语义。
 ```yaml
 meta:
   id: project.intent.sample
-  name: Sample Project Intent
+  name: 示例项目意图定义
   version: 0.1.0
   protocolVersion: 0.1.0
   status: draft
@@ -562,8 +650,8 @@ meta:
 goals:
   - id: goal.reduce-manual-work
     type: goal
-    title: Reduce manual implementation effort
-    description: Lower repeated hand-written work across the project lifecycle.
+    title: 降低重复性手工实现成本
+    description: 在项目生命周期内尽量减少重复的手写工作。
     status: active
     priority: p0
     verification:
@@ -572,8 +660,8 @@ goals:
 invariants:
   - id: invariant.ids-unique
     type: invariant
-    title: Identifiers must remain globally unique
-    description: All persistent entities require stable unique identifiers.
+    title: 标识必须保持全局唯一
+    description: 所有持久化实体都需要稳定且唯一的标识。
     status: active
     verification:
       - acceptance.unique-id-check
@@ -594,3 +682,5 @@ invariants:
 ## 14. 结论
 
 Intent IR Core 不是万能领域模型，而是一套通用工程语义骨架。它的价值在于为所有软件项目提供统一的上游表示层，让设计意图具备结构化、可校验、可演进和可编译的能力。
+
+需要强调的是，Core 协议本身不是某一份 sample 文件，而是由规范文档、结构 schema、关系语义、校验规则和实例样本共同组成的协议系统。sample 的作用是展示如何实例化协议，而不是替代协议定义本身。
