@@ -384,6 +384,61 @@ domainObjects:
       - implemented
       - validated
 
+  - id: object.submission-evaluator
+    type: domain-object
+    name: 提交评估器
+    kind: service
+    description: >-
+      前端侧的 agent 组件，当用户编辑完可读文档并点击提交时触发。负责评估修改内容的语义完整性和一致性，
+      与用户沟通细节、补充遗漏信息，确认修改意图后将变更翻译为 IR 结构并提交到 Git。
+      当后端评估发现阻塞时，接收反馈并翻译为用户可理解的说明。
+    status: active
+    origin: user
+    confidence: 0.90
+    maturity: confirmed
+    confirmation: user-confirmed
+    attributes:
+      - name: pendingEdits
+        valueType: array
+        required: false
+      - name: clarificationQuestions
+        valueType: array
+        required: false
+      - name: evaluationStatus
+        valueType: string
+        required: true
+    lifecycle:
+      - designed
+      - prototyped
+      - validated
+
+  - id: object.backend-feasibility-checker
+    type: domain-object
+    name: 后端可行性检查器
+    kind: service
+    description: >-
+      在 IR 变更提交到 Git 后被触发，评估变更在目标项目中的可实现性。检查技术约束、依赖关系、接口兼容性和资源可用性，
+      可行时直接落地到项目，不可行时将阻塞报告反馈到前端提交评估器。
+    status: active
+    origin: user
+    confidence: 0.88
+    maturity: confirmed
+    confirmation: user-confirmed
+    attributes:
+      - name: feasibilityStatus
+        valueType: string
+        required: true
+      - name: blockingReasons
+        valueType: array
+        required: false
+      - name: suggestedAlternatives
+        valueType: array
+        required: false
+    lifecycle:
+      - designed
+      - prototyped
+      - validated
+
 invariants:
   - id: invariant.ids-stable-across-layers
     type: invariant
@@ -520,6 +575,47 @@ behaviors:
       - 如果用户长时间停留在某阶段，生成提示建议推进或拆分文档
     rollback:
       - 阶段推进后不可回退，但可在当前阶段内修正内容
+    status: active
+
+  - id: behavior.edit-evaluate-deliver
+    type: behavior
+    title: 编辑-评估-交付流水线
+    trigger: 用户在可读文档层完成编辑并点击提交
+    flow:
+      - 用户在 Markdown 工作台中编辑可读文档层
+      - 用户点击提交，系统将 diff 发送给提交评估器
+      - 提交评估器分析修改内容，评估语义完整性和置信度
+      - 如果修改有歧义或缺项，提交评估器与用户进行多轮沟通，直到意图清晰
+      - 用户确认后，提交评估器将修改翻译为 IR 结构层变更
+      - 将 IR 变更提交到 Git 仓库
+      - 后端可行性检查器被触发，评估变更在项目中的可实现性
+      - 可行时，后端直接将变更落地到项目
+      - 落地成功后，更新 IR 状态为已交付
+    failureMode:
+      - 当提交评估器无法理解修改意图时，进入澄清模式而非拒绝提交
+      - 当后端评估发现阻塞点时，触发阻塞反馈流程
+      - 当落地过程中测试失败时，回滚代码变更并生成失败报告
+    rollback:
+      - 前端评估阶段的澄清和沟通不修改 IR，只有用户确认后才写入
+      - 后端落地失败时必须回滚到提交前状态，不得留下部分落地的残留
+    status: active
+
+  - id: behavior.backend-blocking-feedback
+    type: behavior
+    title: 后端阻塞反馈
+    trigger: 后端可行性检查器评估 IR 变更后发现无法实现的阻塞点
+    flow:
+      - 后端检查器生成结构化阻塞报告，包含阻塞原因、影响范围和建议替代方案
+      - 阻塞报告通过反馈通道传回前端提交评估器
+      - 提交评估器将技术阻塞信息翻译为用户可理解的说明
+      - 提交评估器与用户沟通阻塞详情，提供替代方案选择
+      - 用户选择替代方案或修改意图后，重新进入编辑-评估-交付流水线
+      - 如果用户决定暂不解决，将阻塞点记录为 open issue
+    failureMode:
+      - 当反馈通道不可用时，阻塞信息必须持久化到 IR 的 openIssues 中
+      - 当用户选择的替代方案仍然不可行时，循环进入下一轮阻塞反馈
+    rollback:
+      - 阻塞反馈期间不修改已提交的 IR，替代方案只有在用户确认后才作为新提交
     status: active
 
 constraints:
@@ -705,6 +801,41 @@ interfaces:
     compatibility: 提示策略格式可演进但必须保持 systemPrompt 字段
     status: active
 
+  - id: interface.edit-submission-pipeline
+    type: interface
+    name: 编辑提交流水线接口
+    kind: api
+    contract: 接收用户对可读文档层的编辑 diff，经过前端评估和后端可行性检查后，输出落地结果或阻塞反馈。
+    inputs:
+      - name: editDiff
+        type: object
+        description: 用户对可读文档层的修改 diff
+      - name: documentId
+        type: string
+        description: 目标文档标识
+      - name: userContext
+        type: object
+        description: 用户会话上下文，用于多轮沟通
+    outputs:
+      - name: evaluationResult
+        type: object
+        description: 前端评估结果，包含置信度、完整性和待澄清问题
+      - name: irChanges
+        type: object
+        description: 翻译后的 IR 结构层变更
+      - name: deliveryStatus
+        type: string
+        description: 交付状态（delivered / blocked / pending-clarification）
+      - name: blockingReport
+        type: object
+        description: 阻塞报告，包含原因和替代方案（仅 blocked 状态时存在）
+      - name: gitCommitRef
+        type: string
+        description: 变更的 Git 提交引用
+    versioning: 优先保持评估和反馈报文结构稳定，交付状态枚举可扩展但不得删除已有值
+    compatibility: 前端和后端评估报文格式独立演进，但阻塞报告结构在两端必须一致
+    status: active
+
 acceptance:
   - id: acceptance.project-can-be-modeled
     type: acceptance
@@ -850,6 +981,20 @@ acceptance:
       - interface.draft-management
     status: active
 
+  - id: acceptance.edit-to-delivery-works
+    type: acceptance
+    title: 编辑到交付流水线端到端可用
+    method: 端到端流程演练与功能测试
+    expectedResult: >-
+      用户编辑可读文档后点击提交，系统完成前端评估 → IR 翻译 → Git 提交 → 后端评估 → 项目落地的全链路，
+      且在后端发现阻塞时能将反馈传回前端与用户沟通。
+    linkedItems:
+      - behavior.edit-evaluate-deliver
+      - behavior.backend-blocking-feedback
+      - object.submission-evaluator
+      - object.backend-feasibility-checker
+    status: active
+
 decisions:
   - id: decision.dual-layer-model
     type: decision
@@ -948,6 +1093,20 @@ decisions:
     decision: 草案阶段是内容成熟度的渐进——sketch 到 final 的区别在于覆盖度、确认比例和收敛程度，而非文档格式或结构的变化。
     tradeoffs:
       - 阶段判定依赖覆盖度分析而非格式检查，需要更精确的语义分析能力
+    status: active
+
+  - id: decision.two-phase-evaluation-over-single-pass
+    type: decision
+    title: 采用前端评估+后端验证的双阶段流水线，而非单次评估
+    context: >-
+      如果所有评估都在一个阶段完成，要么用户等待时间过长，要么技术可行性检查被跳过。前端关注语义完整性和用户意图，
+      后端关注技术可行性和项目约束，两者关注点和所需上下文完全不同。
+    decision: >-
+      将评估拆分为两个独立阶段：前端评估器在用户提交时立即响应，负责语义层面的完整性检查和用户沟通；
+      后端检查器在 IR 提交到 Git 后异步评估技术可行性。两个阶段通过阻塞反馈通道闭环。
+    tradeoffs:
+      - 增加了系统复杂度，但前端可以极快响应用户，后端可以异步深入评估
+      - 前端可能放行后端无法实现的变更，但通过阻塞反馈可以及时回退
     status: active
 
 openIssues:
