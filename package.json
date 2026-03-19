@@ -1,0 +1,34 @@
+{
+  "name": "intent-ir",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal CLI prototype for Intent IR readable document parsing.",
+  "bin": {
+    "intent": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "parse": "npm run build --silent && node dist/cli.js parse",
+    "parse:project": "npm run build --silent && node dist/cli.js parse docs/examples/intent-ir-project-readable.sample.md",
+    "validate:ir": "npm run build --silent && node dist/cli.js validate-ir",
+    "inspect:ir": "npm run build --silent && node dist/cli.js inspect-ir",
+    "orchestrate:ir": "npm run build --silent && node dist/cli.js orchestrate",
+    "plan:delivery": "npm run build --silent && node dist/cli.js plan-delivery",
+    "propose": "npm run build --silent && node dist/cli.js propose",
+    "diff:intent": "npm run build --silent && node dist/cli.js diff",
+    "materialize": "npm run build --silent && node dist/cli.js materialize",
+    "sync:intent": "npm run build --silent && node dist/cli.js sync"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^24.5.2",
+    "js-yaml": "^4.1.0",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}

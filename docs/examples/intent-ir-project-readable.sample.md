@@ -6,7 +6,7 @@
 - 文档名称：Intent IR 项目意图定义
 - 意图版本：0.1.0
 - 协议版本：0.1.0
-- 当前状态：草稿
+- 当前状态：可编译
 - 负责人：founder、tech-lead
 - 输入来源：discussion-history、repo-docs、llm-modeling-session
 - 已启用扩展：product-design、developer-tooling
@@ -144,6 +144,37 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 2. reviewed
 3. synced
 
+### 文档编辑工作台
+
+- 标识：object.intent-editing-workbench
+- 类型：tooling-surface
+- 当前状态：生效中
+- 来源：模型推断
+- 置信度：0.95
+- 成熟度：提案态
+- 确认状态：用户已确认
+
+第一阶段不自研专用编辑器，而是先复用成熟的开源 Markdown 编辑工作台，并在其上接入模板、校验和 agent 能力。
+
+关键属性：
+
+1. editorType: string，必填
+2. templateSupport: boolean，必填
+3. agentEntry: string，必填
+4. gitIntegration: boolean，必填
+
+推荐形态：
+
+1. 先采用 VS Code 作为主工作台，直接编辑 Markdown 文档
+2. 通过命令、扩展或侧边面板接入 Intent agent
+3. 后续如需独立产品体验，再演进为专用 Web 编辑器
+
+生命周期：
+
+1. adopted
+2. integrated
+3. productized
+
 ### 结构清单层
 
 - 标识：object.structured-intent-manifest
@@ -174,11 +205,11 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 
 - 标识：object.intent-synchronizer
 - 类型：service
-- 当前状态：草稿
+- 当前状态：生效中
 - 来源：模型推断
 - 置信度：0.91
 - 成熟度：提案态
-- 确认状态：尚未确认
+- 确认状态：用户已确认
 
 同步器负责在可读文档层与结构清单层之间建立双向同步、差异比较和提案输出。
 
@@ -194,6 +225,65 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 1. designed
 2. prototyped
 3. validated
+
+### Agent 执行层
+
+- 标识：object.agent-execution-layer
+- 类型：service-layer
+- 当前状态：生效中
+- 来源：用户明确输入
+- 成熟度：提案态
+- 确认状态：用户已确认
+
+Agent 执行层负责围绕同一份 Intent IR 状态完成抽取、建模、归一化、同步、审查、提案和下游生成。
+
+设计原则：
+
+1. agent 围绕共享状态工作，而不是互相自由聊天
+2. agent 按职责拆分，而不是按提示词随意切分
+3. 高风险改动必须进入确认流
+4. 结构清单层始终作为机器 canonical state
+
+核心 agent：
+
+1. 意图输入 agent
+作用：从自然语言、讨论记录和文档中抽取候选目标、对象、规则和验收
+2. 可读文档建模 agent
+作用：把候选语义组织成适合人类协作的可读文档层
+3. 结构归一化 agent
+作用：把可读语义归一化为稳定的结构清单层条目
+4. 映射与同步 agent
+作用：维护文档层与结构层之间的一致性，生成 diff 和同步结果
+5. 校验与审查 agent
+作用：检查缺项、冲突、不可验证项和编译就绪度
+6. 决策与提案 agent
+作用：把高风险变化、冲突和多方案收敛成可供人工裁决的提案
+7. 下游生成 agent
+作用：从成熟 Intent IR 生成 schema、测试骨架、实现草案等产物
+8. 编排 agent
+作用：控制各 agent 的执行顺序、权限边界和状态流转
+
+MVP 首批落地 agent：
+
+1. 可读文档建模 agent
+原因：这是人类协作面的第一入口，决定系统是否自然可用
+2. 结构归一化 agent
+原因：这是形成 canonical Intent IR 的核心步骤
+3. 映射与同步 agent
+原因：没有同步能力，双层表示会迅速分叉
+4. 校验与审查 agent
+原因：没有审查能力，系统无法稳定发现缺项、冲突和高风险变化
+
+暂不作为第一批强制落地的 agent：
+
+1. 意图输入 agent
+说明：在 MVP 阶段可由可读文档建模 agent 部分兼任
+2. 决策与提案 agent
+说明：第一阶段可以先由校验与审查 agent 输出简化提案
+3. 下游生成 agent
+说明：在同步闭环稳定后再进入
+4. 编排 agent
+说明：第一阶段先做最小编排逻辑，再逐步独立为完整 agent
 
 ## 5. 关键不变量
 
@@ -233,6 +323,18 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 
 1. acceptance.high-risk-change-proposal
 
+### Agent 必须围绕共享 canonical state 协作
+
+- 标识：invariant.agents-share-canonical-state
+- 严重级别：critical
+- 当前状态：草稿
+
+各类 agent 必须围绕同一份 Intent IR 结构状态工作，不应依赖彼此的自由聊天上下文作为最终事实来源。
+
+对应验证：
+
+1. acceptance.agents-operate-on-shared-state
+
 ## 6. 关键行为
 
 ### 从讨论材料生成项目意图初稿
@@ -262,7 +364,7 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 ### 同步文档层与结构层
 
 - 标识：behavior.sync-two-layers
-- 当前状态：草稿
+- 当前状态：生效中
 
 触发条件：
 
@@ -283,6 +385,66 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 回滚要求：
 
 1. 不得在未确认的情况下覆盖 canonical state
+
+### 编排 agent 调度执行链
+
+- 标识：behavior.orchestrate-agent-pipeline
+- 当前状态：生效中
+
+触发条件：
+
+用户新增意图、修改现有定义，或系统进入同步、校验和生成阶段。
+
+主流程：
+
+1. 编排 agent 判断当前输入属于新增、修改、确认还是冲突修复
+2. 调用意图输入 agent 或可读文档建模 agent 处理前端语义
+3. 调用结构归一化 agent 更新结构清单层
+4. 调用校验与审查 agent 输出缺项和风险
+5. 必要时调用决策与提案 agent 形成待确认提案
+6. 当达到 compilable 门槛时调用下游生成 agent
+
+失败语义：
+
+1. 当 agent 之间对同一变更给出不一致结论时，流程进入待审查状态
+
+回滚要求：
+
+1. 未确认的高风险变更不得进入下游生成阶段
+
+### 通过 Git 提交驱动意图收敛与代码变更
+
+- 标识：behavior.git-driven-intent-delivery
+- 当前状态：生效中
+
+触发条件：
+
+用户提交可读文档层变更，或结构清单层生成结果进入仓库。
+
+主流程：
+
+1. 用户在 Markdown 工作台中编辑可读文档层
+2. 用户将文档提交到意图仓库
+3. 监视器或 CI 识别提交并触发 Intent CLI
+4. 生成或更新结构清单层 YAML
+5. 将 YAML 变更作为独立提交或 PR 写回意图仓库，或同步到下游仓库
+6. 代码生成 agent 基于 YAML diff 修改已有代码或生成增量骨架
+7. 将代码变更提交到代码仓库，并附带来源提交与变更说明
+
+补充约束：
+
+1. 当项目尚未达到 compile-readiness 门槛时，交付流必须停在拒绝生成并输出阻塞项，不得伪造代码已生成
+
+失败语义：
+
+1. 当 Markdown 无法解析时，流水线停止在结构层生成之前
+2. 当 YAML 校验失败时，代码生成 agent 不得继续执行
+3. 当代码修改失败、测试失败或补丁冲突时，生成失败报告和待处理提案
+
+回滚要求：
+
+1. 任一阶段失败都不得伪造“已同步”状态
+2. 失败阶段必须保留输入提交、diff 和错误上下文，供人工审查或重试
 
 ## 7. 工程约束
 
@@ -312,13 +474,26 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 
 1. acceptance.sync-loop-design-complete
 
+### 第一阶段优先复用现有 Markdown 编辑器
+
+- 标识：constraint.editor-adoption-first
+- 类型：scope-constraint
+- 优先级：P0
+- 当前状态：生效中
+
+第一阶段优先复用成熟 Markdown 编辑器和 Git 工作流，不在 MVP 内自研专用编辑器壳层。
+
+对应验证：
+
+1. acceptance.editing-surface-works
+
 ## 8. 外部接口
 
 ### Intent CLI
 
 - 标识：interface.intent-cli
 - 类型：cli
-- 当前状态：草稿
+- 当前状态：生效中
 
 该接口提供最小命令面，用于解析、比较、同步、校验和提案输出。
 
@@ -347,6 +522,96 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 兼容性要求：
 
 小版本升级不得破坏已有 sample 和同步流程。
+
+### Git 驱动交付接口
+
+- 标识：interface.git-driven-delivery
+- 类型：pipeline
+- 当前状态：生效中
+
+该接口定义从文档提交到 YAML 收敛，再到代码修改的仓库边界与事件流。
+
+输入：
+
+1. intentCommitRef: string
+说明：意图仓库中的提交标识
+2. changedReadableDocs: array
+说明：本次提交中发生变化的可读文档路径
+3. previousStructuredStateRef: string
+说明：上一版结构清单层引用
+4. codebaseTargetRef: string
+说明：代码仓库目标分支或提交引用
+
+输出：
+
+1. structuredCommitRef: string
+说明：生成后的结构清单层提交或 PR 引用
+2. codePatchRef: string
+说明：代码修改提交或 PR 引用
+3. pipelineStatus: string
+说明：success、proposal-required、failed 之一
+4. failureReport: object
+说明：失败阶段、原因、建议处理动作和重试上下文
+
+版本策略：
+
+优先保持提交流和状态枚举稳定，再逐步扩展多仓库、多环境能力。
+
+兼容性要求：
+
+失败信息必须可回溯到具体提交，不得出现不可定位的隐式修改。
+
+### Agent 编排接口
+
+- 标识：interface.agent-orchestration
+- 类型：internal-service
+- 当前状态：生效中
+
+该接口负责在各 agent 之间传递规范化状态、差异结果、风险分级和提案。
+
+输入：
+
+1. currentIntentState: object
+说明：当前结构清单层状态
+2. userAction: object
+说明：用户输入或系统事件
+3. workflowStage: string
+说明：当前执行阶段，例如 modeling、sync、review、propose、compile
+
+输出：
+
+1. nextAgent: string
+说明：下一步应被调度的 agent
+2. executionContext: object
+说明：传给下一 agent 的上下文
+3. reviewRequired: boolean
+说明：是否需要进入人工确认流
+
+MVP 版输入输出收敛：
+
+输入最少要求：
+
+1. currentIntentState
+说明：当前结构清单层的规范化状态
+2. userAction
+说明：用户输入、文档改动或系统事件
+3. workflowStage
+说明：当前阶段，例如 modeling、sync、review
+4. pendingDiffs
+说明：当前尚未处理的差异集合
+
+输出最少要求：
+
+1. nextAgent
+说明：下一步调用的 agent，取值范围先限制在五个 MVP 核心 agent 内
+2. executionContext
+说明：传递给下一 agent 的最小上下文对象
+3. reviewRequired
+说明：是否必须进入人工确认流
+4. proposedStatePatch
+说明：当前阶段建议写入结构层的变更补丁
+5. blockingIssues
+说明：阻塞继续执行的关键问题列表
 
 ## 9. 验收标准
 
@@ -408,6 +673,21 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 1. goal.validate-intent-driven-dev
 2. constraint.minimal-sync-scope
 
+### 编辑工作面可在现有 Markdown 工具中运行
+
+- 标识：acceptance.editing-surface-works
+- 方法：工作流审查与样例验证
+- 当前状态：生效中
+
+期望结果：
+
+用户可以直接在现有 Markdown 编辑器中完成意图文档编写、修改、提交，并触发后续收敛流程。
+
+关联条目：
+
+1. object.intent-editing-workbench
+2. constraint.editor-adoption-first
+
 ### 高风险变更会进入提案流
 
 - 标识：acceptance.high-risk-change-proposal
@@ -464,6 +744,51 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 
 1. constraint.cli-first-mvp
 
+### Agent 围绕共享状态协作
+
+- 标识：acceptance.agents-operate-on-shared-state
+- 方法：架构文档审查
+- 当前状态：生效中
+
+期望结果：
+
+所有 agent 只能通过结构清单层、差异模型和提案对象交换最终事实，而不是依赖隐式会话上下文传递最终事实。
+
+关联条目：
+
+1. invariant.agents-share-canonical-state
+2. behavior.orchestrate-agent-pipeline
+
+### MVP 首批五个 agent 可以跑通最小闭环
+
+- 标识：acceptance.mvp-five-agents-sufficient
+- 方法：MVP 方案审查
+- 当前状态：生效中
+
+期望结果：
+
+仅依赖可读文档建模、结构归一化、映射与同步、校验与审查、编排五个 agent，即可完成从文档输入到结构收敛、差异比较和风险提示的最小闭环。
+
+关联条目：
+
+1. behavior.orchestrate-agent-pipeline
+2. constraint.minimal-sync-scope
+
+### Git 驱动流水线可以稳定暴露失败点
+
+- 标识：acceptance.git-driven-failure-visible
+- 方法：流水线演练与失败样例检查
+- 当前状态：生效中
+
+期望结果：
+
+从可读文档提交到 YAML 生成再到代码修改的流程中，任一失败都能定位到具体仓库、提交、阶段、命令和错误摘要。
+
+关联条目：
+
+1. behavior.git-driven-intent-delivery
+2. interface.git-driven-delivery
+
 ## 10. 关键决策
 
 ### 采用双层表示，而不是只保留单一文档形态
@@ -517,6 +842,91 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 
 1. 降低维护成本，但要求展示层具备较好的语言适配能力
 
+### 采用多 agent 协作，但以共享状态而非自由对话为中心
+
+- 标识：decision.state-centered-agent-system
+- 当前状态：草稿
+
+背景：
+
+如果多个 agent 直接围绕聊天上下文自由协作，长期会导致事实漂移、权限混乱和结果不可审计。
+
+决策：
+
+采用多 agent 分工，但所有 agent 必须围绕共享 Intent IR 状态、差异模型和提案流协作。
+
+权衡：
+
+1. 系统设计更复杂，但能换来更稳定的审计性、可追踪性和自动化能力
+
+### MVP 第一阶段强制落地五个核心 agent
+
+- 标识：decision.mandatory-five-agents-for-mvp
+- 当前状态：生效中
+
+背景：
+
+如果第一阶段就要求完整 agent 链全部实现，会明显扩大原型范围并稀释同步闭环验证目标，但如果完全缺少编排 agent，又会让最小闭环缺少稳定的调度边界。
+
+决策：
+
+MVP 第一阶段强制落地可读文档建模、结构归一化、映射与同步、校验与审查、编排五个 agent，其余 agent 可先以规则或简化逻辑代替。
+
+权衡：
+
+1. 首版复杂度高于四 agent 方案，但能更早验证稳定的调度边界
+
+### 第一阶段先复用现有 Markdown 编辑器，再决定是否自研编辑器
+
+- 标识：decision.adopt-existing-markdown-editor-first
+- 当前状态：生效中
+
+背景：
+
+如果在协议、同步和失败处理都未稳定前就自研编辑器，团队会过早投入 UI 与交互壳层，而不是先验证意图收敛闭环。
+
+决策：
+
+第一阶段先采用现成 Markdown 编辑器作为主工作面，并通过模板、命令和 agent 接口增强；专用编辑器推迟到第二阶段之后。
+
+权衡：
+
+1. 牺牲一部分专用交互体验，但能更快验证核心链路
+
+### 以 Git 提交作为跨阶段自动化的边界
+
+- 标识：decision.git-as-automation-boundary
+- 当前状态：生效中
+
+背景：
+
+如果文档建模、结构生成和代码修改都在一次会话里隐式完成，系统将很难审计、回滚和定位失败；而在第一阶段直接采用双仓库，可以更早验证结构层与代码层的真实边界。
+
+决策：
+
+使用 Git 提交或 PR 作为阶段边界，并在第一阶段直接采用双仓库：意图与结构清单层位于意图仓库，代码变更进入独立代码仓库。
+
+权衡：
+
+1. 增加仓库间同步与流水线管理成本，但更贴近长期交付形态并显著提高可追踪性、可回滚性和失败可定位性
+
+### 扩展包机制在同步器 MVP 完成后进入第二阶段实现
+
+- 标识：decision.extension-pack-second-phase
+- 当前状态：生效中
+
+背景：
+
+Core 与同步器主线仍处于第一阶段收敛期，如果立即并行实现扩展包机制，会分散当前 CLI 实现和双仓库交付链的验证注意力。
+
+决策：
+
+扩展包机制不阻塞当前 CLI 实现阶段，但会作为第二阶段入口项，在同步器 MVP 完成后进入实现。
+
+权衡：
+
+1. 可以保持当前主线聚焦，但会推迟扩展能力的工程验证
+
 ## 11. 待确认问题
 
 ### 最小同步器是否直接进入 TypeScript CLI 原型
@@ -524,28 +934,61 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 - 标识：issue.build-cli-next
 - 类型：execution
 - 阻塞性：否
-- 当前状态：草稿
+- 当前状态：已解决
 - 负责人：founder
 
-当前已完成文档层闭环设计，下一步是否直接进入 CLI 原型实现仍待确认。
+已确认当前阶段直接进入 TypeScript CLI 实现阶段，不再继续以扩文档规范为先。
 
 还需要的输入：
 
-1. 当前阶段是否优先代码验证而不是继续扩规范
+1. 无
 
 ### 扩展包机制的第一版是否要尽早实现
 
 - 标识：issue.extension-pack-timing
 - 类型：scope
 - 阻塞性：否
-- 当前状态：草稿
+- 当前状态：已解决
 - 负责人：tech-lead
 
-Core 已形成基础骨架，但 Domain Extension 的实际加载和注册机制尚未实现。
+已确认扩展包机制不阻塞当前 CLI 实现阶段，并将在同步器 MVP 完成后作为第二阶段入口项进入实现。
 
 还需要的输入：
 
-1. 是否在同步器 MVP 后立即进入扩展系统实现
+1. 无
+
+### 第一版需要落地多少个 agent
+
+- 标识：issue.agent-scope-for-mvp
+- 类型：scope
+- 阻塞性：否
+- 当前状态：已解决
+- 负责人：tech-lead
+
+已确认 MVP 第一阶段落地五个核心 agent：可读文档建模、结构归一化、映射与同步、校验与审查、编排。
+
+还需要的输入：
+
+1. 无
+
+当前建议：
+
+1. 先落地五个核心 agent
+2. 编排 agent 作为第一阶段正式实现对象进入最小闭环
+
+### YAML 与代码生成阶段是否拆分为独立仓库
+
+- 标识：issue.multi-repo-delivery-boundary
+- 类型：architecture
+- 阻塞性：否
+- 当前状态：已解决
+- 负责人：tech-lead
+
+已确认第一阶段直接采用双仓库边界：意图文档与结构清单层位于一个仓库，代码生成结果进入独立代码仓库。
+
+还需要的输入：
+
+1. 无
 
 ## 12. 说明
 

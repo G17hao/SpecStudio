@@ -1,0 +1,164 @@
+﻿compilation:
+  target:
+    projectType: cli
+    generationMode: full-scaffold
+    entryArtifacts:
+      - artifact.intent-cli-entry
+    runtimeGoal: >-
+      生成一个可运行的 TypeScript CLI 工程，支持 parse、validate-ir、inspect-ir、orchestrate、plan-delivery、propose、diff、materialize、sync。
+
+  stack:
+    language: typescript
+    runtime: node
+    runtimeVersion: ">=18"
+    moduleSystem: commonjs
+    packageManager: npm
+    buildTool: tsc
+    testFramework: vitest
+    lintTool: none
+    formatTool: prettier
+    externalDependencies:
+      - typescript
+      - js-yaml
+      - @types/node
+      - @types/js-yaml
+      - vitest
+      - prettier
+
+  workspace:
+    rootStrategy: dual-repo
+    repoTopology:
+      intentRepo: .
+      codeRepo: ../intent-ir-generated-code
+    sourceRoot: src
+    testRoot: tests
+    buildOutputRoot: dist
+    generatedRoot: src/generated
+    manualRoot: src
+    configFiles:
+      - package.json
+      - tsconfig.json
+
+  artifacts:
+    - id: artifact.intent-cli-entry
+      kind: source-file
+      path: src/cli.ts
+      ownerSection: interfaces
+      ownerItems:
+        - interface.intent-cli
+      generationMode: patch
+      required: true
+
+    - id: artifact.intent-synchronizer-runtime
+      kind: source-file
+      path: src/runtime/synchronizer.ts
+      ownerSection: domainObjects
+      ownerItems:
+        - object.intent-synchronizer
+        - object.sync-agent
+      generationMode: patch
+      required: true
+
+    - id: artifact.intent-ir-model
+      kind: source-file
+      path: src/ir/model.ts
+      ownerSection: domainObjects
+      ownerItems:
+        - object.structured-intent-manifest
+      generationMode: patch
+      required: true
+
+    - id: artifact.compile-readiness-tests
+      kind: test-file
+      path: tests/compile-readiness.spec.ts
+      ownerSection: acceptance
+      ownerItems:
+        - acceptance.project-can-be-modeled
+        - acceptance.dual-layer-syncable
+      generationMode: create
+      required: true
+
+  mappings:
+    domainObjectMappings:
+      agent:
+        codeEntity: runtime-module
+      service:
+        codeEntity: service-module
+      artifact:
+        codeEntity: typed-model-or-adapter
+      tooling-surface:
+        codeEntity: configuration-and-entry-surface
+
+    behaviorMappings:
+      behavior.bootstrap-project-intent:
+        codeEntity: normalization-pipeline
+      behavior.sync-two-layers:
+        codeEntity: synchronizer-flow
+      behavior.orchestrate-agent-pipeline:
+        codeEntity: orchestration-runtime
+      behavior.git-driven-intent-delivery:
+        codeEntity: delivery-planner
+
+    interfaceMappings:
+      interface.intent-cli:
+        codeEntity: command-router
+      interface.agent-orchestration:
+        codeEntity: orchestration-contract
+      interface.git-driven-delivery:
+        codeEntity: delivery-contract
+
+    acceptanceMappings:
+      acceptance.project-can-be-modeled:
+        validationKind: snapshot-test
+      acceptance.dual-layer-syncable:
+        validationKind: integration-test
+      acceptance.sync-loop-design-complete:
+        validationKind: manual-review
+
+  generationPolicy:
+    allowOverwrite: true
+    allowPatchExisting: true
+    allowTodoPlaceholders: false
+    overwriteScope: any-generated-target-under-src
+    protectedPaths:
+      - schemas/examples/intent-ir-project.sample.yaml
+    generatedFileHeader: false
+    idempotencyRequirement: true
+
+  validationPolicy:
+    requiredChecks:
+      - build
+      - test
+    buildCommand: npm run build
+    testCommand: npm run test
+    lintCommand: none
+    successCriteria:
+      - build 命令必须通过
+      - test 命令必须通过
+    failureHandling: reject-generation
+
+  gating:
+    blockOnDraftItems: conditional
+    draftBlockingSections:
+      - domainObjects
+      - behaviors
+      - interfaces
+      - acceptance
+      - constraints
+      - decisions
+    allowedDraftItemIds:
+      - object.intent-intake-agent
+      - object.proposal-agent
+      - object.codegen-agent
+    blockOnUnconfirmedItems: true
+    blockOnOpenIssues: true
+    allowedOpenIssueKinds: []
+    requiredConfirmations:
+      - goals
+      - domainObjects
+      - interfaces
+      - acceptance
+    rejectionOutput:
+      - missing-information-list
+      - blocking-items
+      - suggested-next-step

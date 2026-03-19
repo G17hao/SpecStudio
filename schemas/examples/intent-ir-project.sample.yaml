@@ -3,7 +3,7 @@
   name: Intent IR 项目意图定义
   version: 0.1.0
   protocolVersion: 0.1.0
-  status: draft
+  status: compilable
   owners:
     - founder
     - tech-lead
@@ -89,6 +89,34 @@ domainObjects:
       - reviewed
       - synced
 
+  - id: object.intent-editing-workbench
+    type: domain-object
+    name: 文档编辑工作台
+    kind: tooling-surface
+    description: 复用成熟 Markdown 编辑器作为主工作面，并通过模板、校验和 agent 接口增强意图编辑体验。
+    status: active
+    origin: llm-inferred
+    confidence: 0.95
+    maturity: proposed
+    confirmation: user-confirmed
+    attributes:
+      - name: editorType
+        valueType: string
+        required: true
+      - name: templateSupport
+        valueType: boolean
+        required: true
+      - name: agentEntry
+        valueType: string
+        required: true
+      - name: gitIntegration
+        valueType: boolean
+        required: true
+    lifecycle:
+      - adopted
+      - integrated
+      - productized
+
   - id: object.structured-intent-manifest
     type: domain-object
     name: 结构清单层
@@ -123,11 +151,11 @@ domainObjects:
     name: 同步器
     kind: service
     description: 负责在可读文档层与结构清单层之间建立双向同步、差异比较和提案输出。
-    status: draft
+    status: active
     origin: llm-inferred
     confidence: 0.91
     maturity: proposed
-    confirmation: unconfirmed
+    confirmation: user-confirmed
     attributes:
       - name: parser
         valueType: module
@@ -145,6 +173,145 @@ domainObjects:
       - designed
       - prototyped
       - validated
+
+  - id: object.agent-execution-layer
+    type: domain-object
+    name: Agent 执行层
+    kind: service-layer
+    description: 围绕共享 Intent IR 状态运行的一组执行单元，负责抽取、建模、归一化、同步、审查、提案和生成。
+    status: active
+    origin: user
+    maturity: proposed
+    confirmation: user-confirmed
+    attributes:
+      - name: stateModel
+        valueType: object
+        required: true
+      - name: orchestrationPolicy
+        valueType: object
+        required: true
+      - name: agentRegistry
+        valueType: array
+        required: true
+    lifecycle:
+      - designed
+      - prototyped
+      - validated
+
+  - id: object.intent-intake-agent
+    type: domain-object
+    name: 意图输入 agent
+    kind: agent
+    description: 从自然语言、讨论记录和文档中抽取候选目标、对象、规则和验收。
+    status: draft
+    origin: llm-inferred
+    confidence: 0.93
+    maturity: proposed
+    confirmation: user-confirmed
+
+  - id: object.readable-modeling-agent
+    type: domain-object
+    name: 可读文档建模 agent
+    kind: agent
+    description: 将候选语义组织成适合人类协作的可读文档层。
+    status: active
+    origin: llm-inferred
+    confidence: 0.93
+    maturity: proposed
+    confirmation: user-confirmed
+
+  - id: object.structured-normalization-agent
+    type: domain-object
+    name: 结构归一化 agent
+    kind: agent
+    description: 将可读语义归一化为稳定的结构清单层条目。
+    status: active
+    origin: llm-inferred
+    confidence: 0.94
+    maturity: proposed
+    confirmation: user-confirmed
+
+  - id: object.sync-agent
+    type: domain-object
+    name: 映射与同步 agent
+    kind: agent
+    description: 维护文档层与结构层的一致性，生成 diff、同步结果和冲突信息。
+    status: active
+    origin: llm-inferred
+    confidence: 0.94
+    maturity: proposed
+    confirmation: user-confirmed
+
+  - id: object.review-agent
+    type: domain-object
+    name: 校验与审查 agent
+    kind: agent
+    description: 检查缺项、冲突、不可验证项和编译就绪度。
+    status: active
+    origin: llm-inferred
+    confidence: 0.95
+    maturity: proposed
+    confirmation: user-confirmed
+
+  - id: object.proposal-agent
+    type: domain-object
+    name: 决策与提案 agent
+    kind: agent
+    description: 将高风险变更、冲突和多方案整理为可供人工裁决的提案。
+    status: draft
+    origin: llm-inferred
+    confidence: 0.92
+    maturity: proposed
+    confirmation: user-confirmed
+
+  - id: object.codegen-agent
+    type: domain-object
+    name: 下游生成 agent
+    kind: agent
+    description: 从成熟 Intent IR 生成 schema、测试骨架、实现草案等产物。
+    status: draft
+    origin: llm-inferred
+    confidence: 0.9
+    maturity: proposed
+    confirmation: user-confirmed
+
+  - id: object.orchestration-agent
+    type: domain-object
+    name: 编排 agent
+    kind: agent
+    description: 控制各 agent 的执行顺序、权限边界和状态流转。
+    status: active
+    origin: user
+    maturity: proposed
+    confirmation: user-confirmed
+    attributes:
+      - name: currentIntentState
+        valueType: object
+        required: true
+      - name: userAction
+        valueType: object
+        required: true
+      - name: workflowStage
+        valueType: string
+        required: true
+      - name: pendingDiffs
+        valueType: array
+        required: false
+      - name: nextAgent
+        valueType: string
+        required: true
+      - name: executionContext
+        valueType: object
+        required: true
+      - name: reviewRequired
+        valueType: boolean
+        required: true
+      - name: proposedStatePatch
+        valueType: object
+        required: false
+      - name: blockingIssues
+        valueType: array
+        required: false
 
 invariants:
   - id: invariant.ids-stable-across-layers
@@ -173,6 +340,15 @@ invariants:
     severity: high
     verification:
       - acceptance.high-risk-change-proposal
+
+  - id: invariant.agents-share-canonical-state
+    type: invariant
+    title: Agent 必须围绕共享 canonical state 协作
+    description: 各类 agent 必须围绕同一份 Intent IR 结构状态工作，不应依赖彼此的自由聊天上下文作为最终事实来源。
+    status: draft
+    severity: critical
+    verification:
+      - acceptance.agents-operate-on-shared-state
 
 behaviors:
   - id: behavior.bootstrap-project-intent
@@ -204,7 +380,45 @@ behaviors:
       - 当标识冲突或语义冲突无法自动裁决时，进入冲突状态
     rollback:
       - 不得在未确认的情况下覆盖 canonical state
-    status: draft
+    status: active
+
+  - id: behavior.orchestrate-agent-pipeline
+    type: behavior
+    title: 编排 agent 调度执行链
+    trigger: 用户新增意图、修改现有定义，或系统进入同步、校验和生成阶段
+    flow:
+      - 编排 agent 判断当前输入属于新增、修改、确认还是冲突修复
+      - 调用意图输入 agent 或可读文档建模 agent 处理前端语义
+      - 调用结构归一化 agent 更新结构清单层
+      - 调用校验与审查 agent 输出缺项和风险
+      - 必要时调用决策与提案 agent 形成待确认提案
+      - 当达到 compilable 门槛时调用下游生成 agent
+    failureMode:
+      - 当 agent 之间对同一变更给出不一致结论时，流程进入待审查状态
+    rollback:
+      - 未确认的高风险变更不得进入下游生成阶段
+    status: active
+
+  - id: behavior.git-driven-intent-delivery
+    type: behavior
+    title: 通过 Git 提交驱动意图收敛与代码变更
+    trigger: 用户提交可读文档层变更，或结构清单层生成结果进入仓库
+    flow:
+      - 用户在 Markdown 工作台中编辑可读文档层
+      - 用户将文档提交到意图仓库
+      - 监视器或 CI 识别提交并触发 Intent CLI
+      - 生成或更新结构清单层 YAML
+      - 将 YAML 变更作为独立提交或 PR 写回意图仓库，或同步到下游仓库
+      - 代码生成 agent 基于 YAML diff 修改已有代码或生成增量骨架
+      - 将代码变更提交到代码仓库，并附带来源提交与变更说明
+    failureMode:
+      - 当 Markdown 无法解析时，流水线停止在结构层生成之前
+      - 当 YAML 校验失败时，代码生成 agent 不得继续执行
+      - 当代码修改失败、测试失败或补丁冲突时，生成失败报告和待处理提案
+    rollback:
+      - 任一阶段失败都不得伪造已同步状态
+      - 失败阶段必须保留输入提交、diff 和错误上下文，供人工审查或重试
+    status: active
 
 constraints:
   - id: constraint.cli-first-mvp
@@ -225,6 +439,16 @@ constraints:
     priority: p0
     verification:
       - acceptance.sync-loop-design-complete
+    status: active
+
+  - id: constraint.editor-adoption-first
+    type: scope-constraint
+    description: 第一阶段优先复用成熟 Markdown 编辑器和 Git 工作流，不在 MVP 内自研专用编辑器壳层。
+    metric: editing_surface_scope
+    threshold: adopt-existing-editor-first
+    priority: p0
+    verification:
+      - acceptance.editing-surface-works
     status: active
 
 interfaces:
@@ -255,7 +479,77 @@ interfaces:
         description: 待确认的高风险变更提案
     versioning: 优先保持命令语义稳定，再逐步扩展参数面
     compatibility: 小版本升级不得破坏已有 sample 和同步流程
-    status: draft
+    status: active
+
+  - id: interface.agent-orchestration
+    type: interface
+    name: Agent 编排接口
+    kind: internal-service
+    contract: 负责在各 agent 之间传递规范化状态、差异结果、风险分级和提案。
+    inputs:
+      - name: currentIntentState
+        type: object
+        description: 当前结构清单层状态
+      - name: userAction
+        type: object
+        description: 用户输入或系统事件
+      - name: workflowStage
+        type: string
+        description: 当前执行阶段，例如 modeling、sync、review、propose、compile
+    outputs:
+      - name: nextAgent
+        type: string
+        description: 下一步应被调度的 agent
+      - name: executionContext
+        type: object
+        description: 传给下一 agent 的上下文
+      - name: reviewRequired
+        type: boolean
+        description: 是否需要进入人工确认流
+      - name: proposedStatePatch
+        type: object
+        description: 当前阶段建议写入结构层的变更补丁
+      - name: blockingIssues
+        type: array
+        description: 阻塞继续执行的关键问题列表
+    versioning: 在 MVP 阶段优先保持状态对象和阶段枚举稳定
+    compatibility: 小版本升级不得破坏既有 agent 调度链路
+    status: active
+
+  - id: interface.git-driven-delivery
+    type: interface
+    name: Git 驱动交付接口
+    kind: pipeline
+    contract: 定义从文档提交到 YAML 收敛，再到代码修改的仓库边界与事件流。
+    inputs:
+      - name: intentCommitRef
+        type: string
+        description: 意图仓库中的提交标识
+      - name: changedReadableDocs
+        type: array
+        description: 本次提交中发生变化的可读文档路径
+      - name: previousStructuredStateRef
+        type: string
+        description: 上一版结构清单层引用
+      - name: codebaseTargetRef
+        type: string
+        description: 代码仓库目标分支或提交引用
+    outputs:
+      - name: structuredCommitRef
+        type: string
+        description: 生成后的结构清单层提交或 PR 引用
+      - name: codePatchRef
+        type: string
+        description: 代码修改提交或 PR 引用
+      - name: pipelineStatus
+        type: string
+        description: success、proposal-required、failed 之一
+      - name: failureReport
+        type: object
+        description: 失败阶段、原因、建议处理动作和重试上下文
+    versioning: 优先保持提交流和状态枚举稳定，再逐步扩展多仓库、多环境能力
+    compatibility: 失败信息必须可回溯到具体提交，不得出现不可定位的隐式修改
+    status: active
 
 acceptance:
   - id: acceptance.project-can-be-modeled
@@ -296,6 +590,16 @@ acceptance:
       - constraint.minimal-sync-scope
     status: active
 
+  - id: acceptance.editing-surface-works
+    type: acceptance
+    title: 编辑工作面可在现有 Markdown 工具中运行
+    method: 工作流审查与样例验证
+    expectedResult: 用户可以直接在现有 Markdown 编辑器中完成意图文档编写、修改、提交，并触发后续收敛流程。
+    linkedItems:
+      - object.intent-editing-workbench
+      - constraint.editor-adoption-first
+    status: active
+
   - id: acceptance.high-risk-change-proposal
     type: acceptance
     title: 高风险变更会进入提案流
@@ -332,6 +636,36 @@ acceptance:
       - constraint.cli-first-mvp
     status: active
 
+  - id: acceptance.agents-operate-on-shared-state
+    type: acceptance
+    title: Agent 围绕共享状态协作
+    method: 架构文档审查
+    expectedResult: 所有 agent 只能通过结构清单层、差异模型和提案对象交换最终事实，而不是依赖隐式会话上下文传递最终事实。
+    linkedItems:
+      - invariant.agents-share-canonical-state
+      - behavior.orchestrate-agent-pipeline
+    status: active
+
+  - id: acceptance.mvp-five-agents-sufficient
+    type: acceptance
+    title: MVP 首批五个 agent 可以跑通最小闭环
+    method: MVP 方案审查
+    expectedResult: 仅依赖可读文档建模、结构归一化、映射与同步、校验与审查、编排五个 agent，即可完成从文档输入到结构收敛、差异比较和风险提示的最小闭环。
+    linkedItems:
+      - behavior.orchestrate-agent-pipeline
+      - constraint.minimal-sync-scope
+    status: active
+
+  - id: acceptance.git-driven-failure-visible
+    type: acceptance
+    title: Git 驱动流水线可以稳定暴露失败点
+    method: 流水线演练与失败样例检查
+    expectedResult: 从可读文档提交到 YAML 生成再到代码修改的流程中，任一失败都能定位到具体仓库、提交、阶段、命令和错误摘要。
+    linkedItems:
+      - behavior.git-driven-intent-delivery
+      - interface.git-driven-delivery
+    status: active
+
 decisions:
   - id: decision.dual-layer-model
     type: decision
@@ -360,25 +694,91 @@ decisions:
       - 降低维护成本，但要求展示层具备较好的语言适配能力
     status: active
 
+  - id: decision.state-centered-agent-system
+    type: decision
+    title: 采用多 agent 协作，但以共享状态而非自由对话为中心
+    context: 如果多个 agent 直接围绕聊天上下文自由协作，长期会导致事实漂移、权限混乱和结果不可审计。
+    decision: 采用多 agent 分工，但所有 agent 必须围绕共享 Intent IR 状态、差异模型和提案流协作。
+    tradeoffs:
+      - 系统设计更复杂，但能换来更稳定的审计性、可追踪性和自动化能力
+    status: active
+
+  - id: decision.mandatory-five-agents-for-mvp
+    type: decision
+    title: MVP 第一阶段强制落地五个核心 agent
+    context: 如果第一阶段就要求完整 agent 链全部实现，会明显扩大原型范围并稀释同步闭环验证目标，但如果完全缺少编排 agent，又会让最小闭环缺少稳定的调度边界。
+    decision: MVP 第一阶段强制落地可读文档建模、结构归一化、映射与同步、校验与审查、编排五个 agent，其余 agent 可先以规则或简化逻辑代替。
+    tradeoffs:
+      - 首版复杂度高于四 agent 方案，但能更早验证稳定的调度边界
+    status: active
+
+  - id: decision.adopt-existing-markdown-editor-first
+    type: decision
+    title: 第一阶段先复用现有 Markdown 编辑器，再决定是否自研编辑器
+    context: 如果在协议、同步和失败处理都未稳定前就自研编辑器，团队会过早投入 UI 与交互壳层，而不是先验证意图收敛闭环。
+    decision: 第一阶段先采用现成 Markdown 编辑器作为主工作面，并通过模板、命令和 agent 接口增强；专用编辑器推迟到第二阶段之后。
+    tradeoffs:
+      - 牺牲一部分专用交互体验，但能更快验证核心链路
+    status: active
+
+  - id: decision.git-as-automation-boundary
+    type: decision
+    title: 以 Git 提交作为跨阶段自动化的边界
+    context: 如果文档建模、结构生成和代码修改都在一次会话里隐式完成，系统将很难审计、回滚和定位失败；而在第一阶段直接采用双仓库，可以更早验证结构层与代码层的真实边界。
+    decision: 使用 Git 提交或 PR 作为阶段边界，并在第一阶段直接采用双仓库：意图与结构清单层位于意图仓库，代码变更进入独立代码仓库。
+    tradeoffs:
+      - 增加仓库间同步与流水线管理成本，但更贴近长期交付形态并显著提高可追踪性、可回滚性和失败可定位性
+    status: active
+
+  - id: decision.extension-pack-second-phase
+    type: decision
+    title: 扩展包机制在同步器 MVP 完成后进入第二阶段实现
+    context: Core 与同步器主线仍处于第一阶段收敛期，如果立即并行实现扩展包机制，会分散当前 CLI 实现和双仓库交付链的验证注意力。
+    decision: 扩展包机制不阻塞当前 CLI 实现阶段，但会作为第二阶段入口项，在同步器 MVP 完成后进入实现。
+    tradeoffs:
+      - 可以保持当前主线聚焦，但会推迟扩展能力的工程验证
+    status: active
+
 openIssues:
   - id: issue.build-cli-next
     type: open-issue
     title: 最小同步器是否直接进入 TypeScript CLI 原型
-    description: 当前已完成文档层闭环设计，下一步是否直接进入 CLI 原型实现仍待确认。
+    description: 已确认当前阶段直接进入 TypeScript CLI 实现阶段，不再继续以扩文档规范为先。
     kind: execution
     blocking: false
-    neededInput:
-      - 当前阶段是否优先代码验证而不是继续扩规范
+    neededInput: []
     owner: founder
-    status: draft
+    status: resolved
 
   - id: issue.extension-pack-timing
     type: open-issue
     title: 扩展包机制的第一版是否要尽早实现
-    description: Core 已形成基础骨架，但 Domain Extension 的实际加载和注册机制尚未实现。
+    description: 已确认扩展包机制不阻塞当前 CLI 实现阶段，并将在同步器 MVP 完成后作为第二阶段入口项进入实现。
     kind: scope
     blocking: false
-    neededInput:
-      - 是否在同步器 MVP 后立即进入扩展系统实现
+    neededInput: []
     owner: tech-lead
-    status: draft
+    status: resolved
+
+  - id: issue.agent-scope-for-mvp
+    type: open-issue
+    title: 第一版需要落地多少个 agent
+    description: 已确认 MVP 第一阶段落地五个核心 agent：可读文档建模、结构归一化、映射与同步、校验与审查、编排。
+    kind: scope
+    blocking: false
+    neededInput: []
+    owner: tech-lead
+    status: resolved
+    recommendation:
+      - 先落地五个核心 agent
+      - 编排 agent 作为第一阶段正式实现对象进入最小闭环
+
+  - id: issue.multi-repo-delivery-boundary
+    type: open-issue
+    title: YAML 与代码生成阶段是否拆分为独立仓库
+    description: 已确认第一阶段直接采用双仓库边界：意图文档与结构清单层位于一个仓库，代码生成结果进入独立代码仓库。
+    kind: architecture
+    blocking: false
+    neededInput: []
+    owner: tech-lead
+    status: resolved
