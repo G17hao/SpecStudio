@@ -388,22 +388,25 @@ MVP 首批落地 agent：
 - 成熟度：已确认
 - 确认状态：用户已确认
 
-提交评估器是前端侧的 agent 组件，当用户编辑完可读文档并点击提交时触发。它负责评估修改内容的语义完整性和一致性，与用户沟通细节、补充遗漏信息，确认修改意图后将变更翻译为 IR 结构并提交到 Git。
+提交评估器是前端侧的核心 agent 组件。它的主模式是“agent 主写、用户操控”——用户给出方向性指令，提交评估器直接生成完整的文档变更，用户审查和微调后提交。当用户也可以直接编辑文档，此时提交评估器切换为审查模式评估 diff。无论哪种模式，最终都经过确认后翻译为 IR 并提交到 Git。
 
 核心能力：
 
-1. 解析用户对可读文档层的 diff，识别新增、修改和删除的语义条目
-2. 评估修改内容的置信度和完整性，对模糊或不完整的修改发起追问
+1. 生成模式：根据用户自然语言指令，直接生成完整的文档变更（含 behavior、acceptance、关联对象等），展示给用户确认或微调
+2. 审查模式：当用户直接编辑文档时，解析 diff 并评估语义完整性和一致性
 3. 与用户进行多轮沟通以完善修改意图——澄清歧义、补充缺项、确认优先级
 4. 将确认后的修改翻译为 IR 结构层变更
 5. 将 IR 变更提交到 Git，触发后端评估流程
 6. 接收后端反馈的阻塞信息，转化为用户可理解的问题并与用户沟通
+7. 每轮完成后主动建议下一步操作（见 behavior.agent-proactive-suggestion）
 
 关键属性：
 
 1. pendingEdits: array，待评估的编辑列表
 2. clarificationQuestions: array，待用户回答的问题
-3. evaluationStatus: string，当前评估状态（evaluating / clarifying / ready / blocked）
+3. evaluationStatus: string，当前评估状态（generating / evaluating / clarifying / ready / blocked）
+4. mode: string，当前模式（generate / review）
+5. suggestedNextSteps: array，建议的下一步操作列表
 
 生命周期：
 
@@ -436,6 +439,44 @@ MVP 首批落地 agent：
 1. feasibilityStatus: string，可行性状态（checking / feasible / blocked）
 2. blockingReasons: array，阻塞原因列表
 3. suggestedAlternatives: array，建议的替代方案
+
+生命周期：
+
+1. designed
+2. prototyped
+3. validated
+
+### 失败策略引擎
+
+- 标识：object.failure-strategy-engine
+- 类型：service
+- 当前状态：生效中
+- 来源：用户明确输入
+- 置信度：0.92
+- 成熟度：已确认
+- 确认状态：用户已确认
+
+失败策略引擎负责管理系统中所有行为的失败分类和默认处理策略。它将失败分为四个层级（基础设施、依赖服务、数据、用户交互），每个层级有全局默认策略，单个 behavior 可以覆盖特定层级的策略。代码生成时，LLM 根据策略声明自动注入错误处理代码，而不是自由发挥。
+
+失败分类四层级：
+
+1. infrastructure（基础设施）—— 网络、存储、计算资源，如网络断开、磁盘满、内存不足
+2. dependency（依赖服务）—— 上下游服务，如 Git 不可达、后端 API 超时、LLM 服务报错
+3. data（数据）—— 数据完整性，如并发冲突、schema 版本不匹配、脏数据
+4. interaction（用户交互）—— 用户行为，如用户关闭浏览器、长时间不操作、重复提交
+
+全局默认策略：
+
+1. infrastructure 默认：retry-then-surface——重试 2 次（指数退避），仍失败则暴露给用户，失败前状态必须可恢复
+2. dependency 默认：circuit-breaker——超时 30s，熔断后降级处理，向用户显示警告
+3. data 默认：fail-loud——直接报错中断流程，要求人工介入
+4. interaction 默认：auto-save-and-resume——空闲 30 分钟超时，重复提交幂等处理，中断操作自动保存草稿
+
+关键属性：
+
+1. failureCategories: array，失败分类枚举（infrastructure / dependency / data / interaction）
+2. defaultStrategies: object，每个分类的全局默认策略
+3. overrideRegistry: object，各 behavior 的策略覆盖注册表
 
 生命周期：
 
@@ -492,6 +533,18 @@ MVP 首批落地 agent：
 对应验证：
 
 1. acceptance.agents-operate-on-shared-state
+
+### 行为的失败处理必须结构化声明
+
+- 标识：invariant.failure-coverage-required
+- 严重级别：high
+- 当前状态：生效中
+
+每个涉及外部交互（网络调用、文件操作、用户输入、依赖服务）的 behavior，其 failureMode 必须覆盖四个失败层级（infrastructure / dependency / data / interaction）。允许继承全局默认策略，但不允许完全缺失。缺少声明的 behavior 不得进入 compilable 状态。仅声明叙事性文本（如“当 XX 失败时”）而没有分类和策略的，视为不完整。
+
+对应验证：
+
+1. acceptance.failure-coverage-validated
 
 ## 6. 关键行为
 
@@ -643,17 +696,17 @@ MVP 首批落地 agent：
 主流程：
 
 1. 系统创建 draft session，初始阶段为 sketch
-2. Agent 按当前阶段的提示策略输出适当粒度的内容
+2. Agent 根据对话内容自动判断当前应处于哪个阶段，并相应调整输出策略——用户无需感知阶段切换
 3. sketch 阶段：提取关键要素（想做什么、给谁用、核心约束），输出要素清单和假设列表
 4. outline 阶段：将要素映射到 IR 区块大纲，高置信度直接填入、低置信度占位
 5. draft 阶段：逐区块填充详细内容，模糊项标记 ⚠️ 或 ❓，附带 alternatives
 6. review 阶段：不新增内容，交叉校验区块间一致性，生成待确认清单
 7. final 阶段：应用用户确认，清除模糊标记，输出正式可读文档
-8. 每次阶段推进前检查门控条件（必填区块有内容、无 blocked 条目、阻塞性问题已回答）
+8. 阶段推进自动进行——当覆盖率和已确认比例达到阶段阈值时，agent 自动切换内部策略而非弹确认框
 
 失败语义：
 
-1. 当门控条件不满足时，阻止阶段推进并输出阻塞原因
+1. 当门控条件不满足时，保持当前阶段策略不变，不阻断用户工作流
 2. Agent 在 sketch 阶段不应追问过多细节，避免将用户拒之门外
 
 回滚要求：
@@ -718,6 +771,67 @@ MVP 首批落地 agent：
 回滚要求：
 
 1. 阻塞反馈期间不修改已提交的 IR，替代方案只有在用户确认后才作为新的提交进入流水线
+
+### Agent 主动建议下一步
+
+- 标识：behavior.agent-proactive-suggestion
+- 当前状态：生效中
+
+触发条件：
+
+任何前端 agent 完成一轮任务后。
+
+主流程：
+
+1. Agent 完成当前任务后，简要总结本轮完成的内容
+2. 分析当前 IR 状态（覆盖度、待确认项、未解决问题）
+3. 生成 1-3 个建议的下一步操作，按优先级排序
+4. 展示给用户，用户可以选择一个、给出新方向、或忽略建议
+
+建议生成规则：
+
+1. 如果存在 blocked 条目，优先建议解决阻塞
+2. 如果存在未覆盖的 IR 区块，建议填充内容
+3. 如果当前阶段可以推进，建议推进到下一阶段
+4. 如果所有区块已覆盖且无阻塞，建议提交
+
+失败语义：
+
+1. 如果无法生成有意义的建议，输出当前 IR 状态摘要即可，不强制建议
+
+回滚要求：
+
+1. 建议本身不修改 IR，只有用户选择后才触发实际操作
+
+### 失败感知的代码生成
+
+- 标识：behavior.failure-aware-code-generation
+- 当前状态：生效中
+
+触发条件：
+
+代码生成 agent 基于 IR behavior 生成实现代码。
+
+主流程：
+
+1. 读取目标 behavior 的 flow 步骤
+2. 对每个涉及外部交互的步骤，识别它可能触发哪些失败层级
+3. 查找该 behavior 的失败策略声明：有显式 override 则用 override，否则用全局默认
+4. 根据策略生成对应的错误处理代码：
+   - retry-then-surface → 生成重试逻辑 + 用户可见错误 + 状态恢复
+   - circuit-breaker → 生成超时、熔断、降级逻辑
+   - fail-loud → 生成中断流程的代码，绝不静默 catch
+   - auto-save-and-resume → 生成自动保存、幂等提交、会话恢复逻辑
+5. 对于缺少失败声明的步骤，拒绝生成并报告缺失，而不是自由发挥
+
+失败语义：
+
+1. 当某个步骤的失败策略缺失时，不生成代码，而是输出失败覆盖缺失报告
+2. 不得生成空的 catch 块或仅包含 console.log 的 catch 块
+
+回滚要求：
+
+1. 生成的错误处理代码必须确保失败时系统状态可回滚到操作前
 
 ## 7. 工程约束
 
@@ -1233,6 +1347,25 @@ sketch 阶段的 Agent 只提取要素不追问细节，draft 阶段的 Agent �
 3. object.submission-evaluator
 4. object.backend-feasibility-checker
 
+### 失败处理覆盖度经过校验
+
+- 标识：acceptance.failure-coverage-validated
+- 当前状态：生效中
+
+验证方式：
+
+校验 Agent 自动检查，在 validate-ir 和 compile-readiness 流程中执行。
+
+预期结果：
+
+每个涉及外部交互的 behavior 的 failureMode，必须对 infrastructure、dependency、data、interaction 四个层级服有声明（显式 override 或继承全局默认）。完全缺失某个层级的 behavior 不得进入 compilable 状态。
+
+关联条目：
+
+1. invariant.failure-coverage-required
+2. object.failure-strategy-engine
+3. behavior.failure-aware-code-generation
+
 ## 10. 关键决策
 
 ### 采用双层表示，而不是只保留单一文档形态
@@ -1439,6 +1572,42 @@ GPT 等模型倾向于把所有细节都丢给用户决策，但用户对大部�
 
 1. 增加了系统复杂度（两个评估器 + 反馈通道），但前端可以极快响应用户，后端评估可以异步深入
 2. 前端评估可能放行后端无法实现的变更，但通过阻塞反馈机制可以及时回退
+
+### Agent 主写用户操控，而非用户主写 Agent 审
+
+- 标识：decision.agent-generates-user-steers
+- 当前状态：生效中
+
+背景：
+
+在实际的人机协作中，用户很少从零写出一段完整的结构化需求。更自然的模式是用户给出方向性指令（一句话、一个修改意图），agent 生成完整的结构化内容，用户审查和微调。如果默认模式是“用户写、agent 审”，用户会被迫按模板填写，体验很差。
+
+决策：
+
+前端 agent 的默认交互模式是“agent 主写、用户操控”——agent 根据用户指令直接生成完整变更，用户确认或微调后提交。“用户直接编辑文档”保留为备选路径，此时 agent 切换为审查模式。
+
+权衡：
+
+1. agent 生成的内容可能不完全符合用户意图，但用户修正已生成的内容比从零写更快
+2. 减少了用户的认知负担——用户不需要学习 IR 的格式和模板，只需要会说“我想要什么”
+
+### 采用结构化失败声明，而非叙事性文本
+
+- 标识：decision.structured-failure-over-narrative
+- 当前状态：生效中
+
+背景：
+
+人类讨论需求时习惯性只关注主线流程，错误处理、网络异常、超时、并发冲突等分支场景很少被主动提及。如果 IR 的 failureMode 是自由文本，LLM 生成代码时会跳过错误处理、静默吞掉异常、或按自己训练数据自由发挥——产出的不是生产级软件。
+
+决策：
+
+将 failureMode 从自由文本升级为结构化声明。每个 behavior 必须按四个失败层级（infrastructure / dependency / data / interaction）声明处理策略，允许继承全局默认但不允许完全缺失。校验 Agent 强制检查覆盖完整性，代码生成 agent 根据策略声明自动注入错误处理代码。
+
+权衡：
+
+1. 增加了 behavior 声明的复杂度，但全局默认策略让大部分 behavior 只需声明与默认不同的部分
+2. LLM 不再“猜”错误处理逻辑，而是有明确的策略指导——产出的代码品质显著提升
 
 ## 11. 待确认问题
 

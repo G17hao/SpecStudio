@@ -389,9 +389,11 @@ domainObjects:
     name: 提交评估器
     kind: service
     description: >-
-      前端侧的 agent 组件，当用户编辑完可读文档并点击提交时触发。负责评估修改内容的语义完整性和一致性，
-      与用户沟通细节、补充遗漏信息，确认修改意图后将变更翻译为 IR 结构并提交到 Git。
+      前端侧的核心 agent 组件。主模式是“agent 主写、用户操控”——用户给出方向性指令，
+      agent 直接生成完整的文档变更，用户审查和微调后提交。当用户直接编辑文档时切换为审查模式评估 diff。
+      无论哪种模式，最终都经过确认后翻译为 IR 并提交到 Git。
       当后端评估发现阻塞时，接收反馈并翻译为用户可理解的说明。
+      每轮完成后主动建议下一步操作。
     status: active
     origin: user
     confidence: 0.90
@@ -407,6 +409,12 @@ domainObjects:
       - name: evaluationStatus
         valueType: string
         required: true
+      - name: mode
+        valueType: string
+        required: true
+      - name: suggestedNextSteps
+        valueType: array
+        required: false
     lifecycle:
       - designed
       - prototyped
@@ -433,6 +441,33 @@ domainObjects:
         required: false
       - name: suggestedAlternatives
         valueType: array
+        required: false
+    lifecycle:
+      - designed
+      - prototyped
+      - validated
+
+  - id: object.failure-strategy-engine
+    type: domain-object
+    name: 失败策略引擎
+    kind: service
+    description: >-
+      管理系统中所有行为的失败分类和默认处理策略。将失败分为四个层级（infrastructure / dependency / data / interaction），
+      每个层级有全局默认策略，单个 behavior 可以覆盖特定层级的策略。代码生成时 LLM 根据策略声明自动注入错误处理代码。
+    status: active
+    origin: user
+    confidence: 0.92
+    maturity: confirmed
+    confirmation: user-confirmed
+    attributes:
+      - name: failureCategories
+        valueType: array
+        required: true
+      - name: defaultStrategies
+        valueType: object
+        required: true
+      - name: overrideRegistry
+        valueType: object
         required: false
     lifecycle:
       - designed
@@ -475,6 +510,17 @@ invariants:
     severity: critical
     verification:
       - acceptance.agents-operate-on-shared-state
+
+  - id: invariant.failure-coverage-required
+    type: invariant
+    title: 行为的失败处理必须结构化声明
+    description: >-
+      每个涉及外部交互的 behavior，其 failureMode 必须覆盖四个失败层级（infrastructure / dependency / data / interaction）。
+      允许继承全局默认策略，但不允许完全缺失。仅声明叙事性文本而没有分类和策略的，视为不完整。
+    status: active
+    severity: high
+    verification:
+      - acceptance.failure-coverage-validated
 
 behaviors:
   - id: behavior.bootstrap-project-intent
@@ -553,11 +599,12 @@ behaviors:
     flow:
       - 对目标条目调用置信度评估引擎，获取有效置信度
       - 置信度 ≥ 0.7 → auto 层级，直接执行并记录
-      - 0.4 ≤ 置信度 < 0.7 → warn 层级，执行但显示警告和备选方案
+      - 0.4 ≤ 置信度 < 0.7 → warn 层级，直接执行最优解并显著标注，用户可随时回退
       - 置信度 < 0.4 → blocked 层级，拒绝执行，展示选项让用户抉择
     failureMode:
       - 当置信度评估引擎不可用时，所有条目回退到 warn 层级
     rollback:
+      - warn 条目必须支持用户随时回退，回退操作应与原操作一样简单
       - blocked 条目的选项选择在用户确认前不得写入 IR
     status: active
 
@@ -567,14 +614,14 @@ behaviors:
     trigger: 用户发起新的意图文档构建会话
     flow:
       - 创建草案会话，初始阶段为 sketch
-      - 每个阶段的 Agent 提示策略独立生成——sketch 阶段鼓励发散，draft 阶段收敛成结构化
+      - Agent 根据对话内容自动判断当前应处于哪个阶段，自动调整输出策略——用户无需感知阶段切换
       - 每轮对话结束后分析区块覆盖度和待回答问题
-      - 当覆盖率和已确认比例达到阶段阈值时，提示用户可以推进到下一阶段
+      - 当覆盖率和已确认比例达到阶段阈值时，agent 自动切换内部策略而非弹确认框
       - 到达 final 阶段后，文档视为可发布
     failureMode:
-      - 如果用户长时间停留在某阶段，生成提示建议推进或拆分文档
+      - 当门控条件不满足时，保持当前阶段策略不变，不阻断用户工作流
     rollback:
-      - 阶段推进后不可回退，但可在当前阶段内修正内容
+      - 任何阶段的草案都可以回退到上一阶段重新填充
     status: active
 
   - id: behavior.edit-evaluate-deliver
@@ -616,6 +663,38 @@ behaviors:
       - 当用户选择的替代方案仍然不可行时，循环进入下一轮阻塞反馈
     rollback:
       - 阻塞反馈期间不修改已提交的 IR，替代方案只有在用户确认后才作为新提交
+    status: active
+
+  - id: behavior.agent-proactive-suggestion
+    type: behavior
+    title: Agent 主动建议下一步
+    trigger: 任何前端 agent 完成一轮任务后
+    flow:
+      - Agent 完成当前任务后，简要总结本轮完成的内容
+      - 分析当前 IR 状态（覆盖度、待确认项、未解决问题）
+      - 生成 1-3 个建议的下一步操作，按优先级排序
+      - 展示给用户，用户可以选择一个、给出新方向、或忽略建议
+    failureMode:
+      - 如果无法生成有意义的建议，输出当前 IR 状态摘要即可，不强制建议
+    rollback:
+      - 建议本身不修改 IR，只有用户选择后才触发实际操作
+    status: active
+
+  - id: behavior.failure-aware-code-generation
+    type: behavior
+    title: 失败感知的代码生成
+    trigger: 代码生成 agent 基于 IR behavior 生成实现代码
+    flow:
+      - 读取目标 behavior 的 flow 步骤
+      - 对每个涉及外部交互的步骤，识别可能触发的失败层级
+      - 查找 behavior 的显式 override，没有则用全局默认策略
+      - 根据策略生成对应的错误处理代码
+      - 对于缺少失败声明的步骤，拒绝生成并报告缺失
+    failureMode:
+      - 当某个步骤的失败策略缺失时，不生成代码，而是输出失败覆盖缺失报告
+      - 不得生成空的 catch 块或仅包含 console.log 的 catch 块
+    rollback:
+      - 生成的错误处理代码必须确保失败时系统状态可回滚到操作前
     status: active
 
 constraints:
@@ -995,6 +1074,19 @@ acceptance:
       - object.backend-feasibility-checker
     status: active
 
+  - id: acceptance.failure-coverage-validated
+    type: acceptance
+    title: 失败处理覆盖度经过校验
+    method: 校验 Agent 自动检查，在 validate-ir 和 compile-readiness 流程中执行
+    expectedResult: >-
+      每个涉及外部交互的 behavior 的 failureMode，必须对四个失败层级有声明。
+      完全缺失某个层级的 behavior 不得进入 compilable 状态。
+    linkedItems:
+      - invariant.failure-coverage-required
+      - object.failure-strategy-engine
+      - behavior.failure-aware-code-generation
+    status: active
+
 decisions:
   - id: decision.dual-layer-model
     type: decision
@@ -1107,6 +1199,34 @@ decisions:
     tradeoffs:
       - 增加了系统复杂度，但前端可以极快响应用户，后端可以异步深入评估
       - 前端可能放行后端无法实现的变更，但通过阻塞反馈可以及时回退
+    status: active
+
+  - id: decision.agent-generates-user-steers
+    type: decision
+    title: Agent 主写用户操控，而非用户主写 Agent 审
+    context: >-
+      在实际的人机协作中，用户很少从零写出完整的结构化需求。更自然的模式是用户给出方向性指令，
+      agent 生成完整内容，用户审查和微调。如果默认模式是“用户写、agent 审”，用户会被迫按模板填写，体验很差。
+    decision: >-
+      前端 agent 的默认交互模式是“agent 主写、用户操控”——agent 根据用户指令直接生成完整变更，
+      用户确认或微调后提交。“用户直接编辑文档”保留为备选路径，此时 agent 切换为审查模式。
+    tradeoffs:
+      - agent 生成的内容可能不完全符合用户意图，但用户修正已生成的内容比从零写更快
+      - 减少了用户认知负担——用户不需要学习 IR 格式和模板，只需要会说“我想要什么”
+    status: active
+
+  - id: decision.structured-failure-over-narrative
+    type: decision
+    title: 采用结构化失败声明，而非叙事性文本
+    context: >-
+      人类讨论需求时习惯性只关注主线流程，错误处理、网络异常、超时、并发冲突等分支场景很少被主动提及。
+      如果 failureMode 是自由文本，LLM 生成代码时会跳过错误处理、静默吞掉异常、或自由发挥，产出的不是生产级软件。
+    decision: >-
+      将 failureMode 从自由文本升级为结构化声明。每个 behavior 必须按四个失败层级声明处理策略，
+      允许继承全局默认但不允许完全缺失。校验 Agent 强制检查覆盖完整性，代码生成 agent 根据策略声明自动注入错误处理代码。
+    tradeoffs:
+      - 增加了 behavior 声明复杂度，但全局默认策略让大部分 behavior 只需声明与默认不同的部分
+      - LLM 不再猜错误处理逻辑而是有明确策略指导，产出代码品质显著提升
     status: active
 
 openIssues:
