@@ -508,6 +508,19 @@ invariants:
     verification:
       - acceptance.agents-operate-on-shared-state
 
+  - id: invariant.frontend-backend-write-isolation
+    type: invariant
+    title: 前端和后端对 IR 的写入域必须物理隔离
+    description: >-
+      前端只写意图语义字段（title / description / flow 等），后端只写评估结果字段
+      （evaluation / confidence / blockingFeedback 等）。两方不得交叉写入对方管辖的字段。
+      当物理隔离仍然无法避免冲突时（如后端标记阻塞但前端同时删除了该条目），
+      走 behavior.semantic-conflict-proposal 流程解决。
+    status: active
+    severity: critical
+    verification:
+      - acceptance.write-isolation-enforced
+
   - id: invariant.failure-coverage-required
     type: invariant
     title: 行为的失败处理必须结构化声明
@@ -692,6 +705,20 @@ behaviors:
       - 不得生成空的 catch 块或仅包含 console.log 的 catch 块
     rollback:
       - 生成的错误处理代码必须确保失败时系统状态可回滚到操作前
+    status: active
+
+  - id: behavior.semantic-conflict-proposal
+    type: behavior
+    title: 语义冲突自动生成结构化冲突提案
+    trigger: Git 合并时出现文本冲突，或后端检测到语义层面的逻辑冲突
+    flow:
+      - 将 Git 文本冲突提升为 IR 语义冲突（识别冲突涉及的 IR 条目和字段）
+      - 生成结构化冲突提案，包含冲突双方的版本、冲突原因和建议解决方案
+      - 通过现有 propose 命令走提案流程，由用户决策
+    failureMode:
+      - 当无法自动识别冲突语义时，将原始 Git 冲突文本完整保留并标记为需人工介入
+    rollback:
+      - 冲突提案被拒绝时，回退到冲突发生前的版本
     status: active
 
 constraints:
@@ -1106,6 +1133,18 @@ acceptance:
       - behavior.failure-aware-code-generation
     status: active
 
+  - id: acceptance.write-isolation-enforced
+    type: acceptance
+    title: 前后端写入域隔离得到保障
+    method: 校验 Agent 自动检查，在 validate-ir 流程中验证字段归属
+    expectedResult: >-
+      前端提交不包含评估字段的修改，后端提交不包含意图语义字段的修改。
+      违反时阻塞提交并报告冲突。
+    linkedItems:
+      - invariant.frontend-backend-write-isolation
+      - behavior.semantic-conflict-proposal
+    status: active
+
 decisions:
   - id: decision.dual-layer-model
     type: decision
@@ -1274,6 +1313,37 @@ decisions:
     tradeoffs:
       - 增加了 behavior 声明复杂度，但全局默认策略让大部分 behavior 只需声明与默认不同的部分
       - LLM 不再猜错误处理逻辑而是有明确策略指导，产出代码品质显著提升
+    status: active
+
+  - id: decision.workbench-as-ir-projection
+    type: decision
+    title: 工作台是 IR 状态的投影，而非独立应用
+    context: >-
+      传统前端应用有私有状态（Redux store、组件状态、缓存层），需要和后端进行状态同步。
+      但在 IR 驱动的系统中，所有可视元素的数据源都是 IR 本身。
+    decision: >-
+      工作台不维护独立于 IR 之外的私有状态。所有 UI 元素都是 IR 当前状态的投影。
+      不需要独立的撤销机制（Git 历史即操作历史），不需要独立的状态管理层（IR 文件即唯一事实源），
+      不需要独立的离线同步策略（IR 是本地文件，天然离线可用）。
+    tradeoffs:
+      - UI 响应速度受限于文件系统 IO，但本地文件操作延迟足够低
+      - 放弃了细粒度的组件级状态管理灵活性，但避免了状态同步 bug 这整类问题
+    status: active
+
+  - id: decision.git-as-communication-protocol
+    type: decision
+    title: 以 Git 提交序列作为前后端通信协议
+    context: >-
+      传统 Web 应用需要 WebSocket、SSE 或 HTTP 轮询来实现前后端通信。
+      但在 IR 系统中，前端和后端都是同一个 Git 仓库上的 IR 写者。通信本质上是双方交替向同一个仓库提交。
+    decision: >-
+      前后端通过 Git 提交序列隐式通信。后端评估完成后将结果写入 IR 并提交，
+      前端通过 file watch 或 Git hook 检测到变更后更新 UI。不使用独立的 RPC、消息队列或网络协议。
+      前端写意图字段，后端写评估字段，通过字段分区（invariant.frontend-backend-write-isolation）避免写冲突。
+    tradeoffs:
+      - 通信延迟取决于文件系统事件传播速度（通常 < 100ms），满足交互需求
+      - 放弃了细粒度的请求-响应式通信，但减少了大量协议设计和错误处理的复杂度
+      - 要求前端和后端在同一台机器或共享文件系统上运行，远程协作需要通过 Git 推拉实现
     status: active
 
 openIssues:

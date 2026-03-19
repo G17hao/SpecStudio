@@ -542,6 +542,18 @@ MVP 首批落地 agent：
 
 1. acceptance.failure-coverage-validated
 
+### 前端与后端的写入域必须物理隔离
+
+- 标识：invariant.frontend-backend-write-isolation
+- 严重级别：critical
+- 当前状态：生效中
+
+前端 agent 只写意图内容（goals、objects、behaviors、decisions 等语义字段），后端 agent 只写评估结果（delivery status、blocking reports、feasibility 标记、test results）。两者的写入域在物理文件或命名空间层面隔离，消除 Git 文本级冲突的可能性。违反分区的写入操作必须被拒绝。
+
+对应验证：
+
+1. acceptance.write-isolation-enforced
+
 ## 6. 关键行为
 
 ### 从讨论材料生成项目意图初稿
@@ -829,6 +841,33 @@ MVP 首批落地 agent：
 回滚要求：
 
 1. 生成的错误处理代码必须确保失败时系统状态可回滚到操作前
+
+### 语义冲突提案
+
+- 标识：behavior.semantic-conflict-proposal
+- 当前状态：生效中
+
+触发条件：
+
+后端 agent 检测到其正在评估或已评估的 IR 条目被前端删除、移动或语义重定义。
+
+主流程：
+
+1. 后端检测到目标条目的状态与评估启动时不一致（条目被删除、字段语义变化、或版本过时）
+2. 后端不是报错或静默丢弃评估结果，而是生成结构化冲突提案
+3. 冲突提案包含：冲突类型（delete-vs-update / stale-version / semantic-drift）、双方操作摘要、建议的解决方案
+4. 提案通过 judgment card 呈现给用户：用户选择采纳前端变更（丢弃后端评估）、采纳后端评估（恢复条目）、或给出新方向
+5. 用户裁决后，裁决结果作为新提交写入 IR
+
+失败语义：
+
+1. 当冲突提案无法自动分类时，回退为通用的"需要用户决策"提案，附带双方完整 diff
+2. 基于过时版本的评估结果被自动标记为 stale，不作为有效评估展示
+
+回滚要求：
+
+1. 冲突提案本身不修改 IR，只有用户裁决后才写入
+2. 如果用户选择恢复被删除的条目，必须恢复到删除前的完整状态
 
 ## 7. 工程约束
 
@@ -1397,6 +1436,24 @@ sketch 阶段的 Agent 只提取要素不追问细节，draft 阶段的 Agent �
 2. object.failure-strategy-engine
 3. behavior.failure-aware-code-generation
 
+### 前后端写入域隔离得到保障
+
+- 标识：acceptance.write-isolation-enforced
+- 当前状态：生效中
+
+验证方式：
+
+校验 Agent 自动检查，在 validate-ir 流程中验证字段归属。
+
+预期结果：
+
+前端提交不包含评估字段的修改，后端提交不包含意图语义字段的修改。违反时阻塞提交并报告冲突。
+
+关联条目：
+
+1. invariant.frontend-backend-write-isolation
+2. behavior.semantic-conflict-proposal
+
 ## 10. 关键决策
 
 ### 采用双层表示，而不是只保留单一文档形态
@@ -1675,6 +1732,43 @@ Agent 的建议以判断卡片（judgment card）形式呈现，每张卡片包�
 
 1. 增加了 behavior 声明的复杂度，但全局默认策略让大部分 behavior 只需声明与默认不同的部分
 2. LLM 不再“猜”错误处理逻辑，而是有明确的策略指导——产出的代码品质显著提升
+
+### 工作台是 IR 状态的投影，而非独立应用
+
+- 标识：decision.workbench-as-ir-projection
+- 当前状态：生效中
+
+背景：
+
+传统前端应用有自己的私有状态（Redux store、组件状态、缓存层），需要和后端进行状态同步。但在 IR 驱动的系统中，所有可视元素的数据源都是 IR 本身——编辑区显示可读层，建议卡片来自 agent 的 proactive suggestion，阻塞面板来自 backend-blocking-feedback，状态栏来自 IR 元数据。
+
+决策：
+
+工作台不维护独立于 IR 之外的私有状态。所有 UI 元素都是 IR 当前状态的投影。工作台不需要独立的撤销机制（Git 历史就是操作历史），不需要独立的状态管理层（IR 文件就是唯一事实源），不需要独立的离线同步策略（IR 是本地文件，天然离线可用）。
+
+权衡：
+
+1. UI 响应速度受限于文件系统 IO，但本地文件操作延迟足够低
+2. 放弃了细粒度的组件级状态管理灵活性，但避免了状态同步 bug 这整类问题
+
+### 以 Git 提交序列作为前后端通信协议，而非独立网络协议
+
+- 标识：decision.git-as-communication-protocol
+- 当前状态：生效中
+
+背景：
+
+传统 Web 应用需要 WebSocket、SSE 或 HTTP 轮询来实现前后端通信。但在 IR 系统中，前端和后端都是同一个 Git 仓库上的 IR 写者——前端写意图内容，后端写评估结果。通信本质上是"双方交替向同一个仓库提交"。
+
+决策：
+
+前后端通过 Git 提交序列隐式通信。后端评估完成后将结果写入 IR 并提交，前端通过 file watch 或 Git hook 检测到变更后更新 UI。不使用独立的 RPC、消息队列或网络协议。前端写意图字段，后端写评估字段，通过字段分区（invariant.frontend-backend-write-isolation）避免写冲突。
+
+权衡：
+
+1. 通信延迟取决于文件系统事件传播速度（通常 < 100ms），满足交互需求
+2. 放弃了细粒度的请求-响应式通信，但减少了大量协议设计和错误处理的复杂度
+3. 要求前端和后端在同一台机器或共享文件系统上运行——远程协作需要通过 Git 推拉实现
 
 ## 11. 待确认问题
 
