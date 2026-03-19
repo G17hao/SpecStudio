@@ -64,6 +64,25 @@ goals:
       - acceptance.milestone-doc-set-complete
       - acceptance.sync-loop-design-complete
 
+  - id: goal.confidence-driven-progressive-authoring
+    type: goal
+    title: 支持置信度驱动的渐进式文档构建
+    description: >-
+      用户不可能一轮就把意图表达完整。系统必须支持多轮对话中逐步收敛——从模糊草图到可编译的正式文档，
+      并且置信度高的内容可以直接执行、置信度低的内容以选项方式呈现给用户。
+    status: active
+    origin: user
+    maturity: confirmed
+    confirmation: user-confirmed
+    priority: p0
+    successCriteria:
+      - 系统能自动将 IR 条目按置信度分为可直接执行、需确认和不可执行三个层级
+      - 可读文档支持从 sketch 到 final 的五阶段渐进构建
+      - 每个草案阶段有对应的 Agent 提示策略，控制 Agent 的输出行为
+    verification:
+      - acceptance.confidence-tiers-work
+      - acceptance.draft-stages-advance
+
 domainObjects:
   - id: object.readable-intent-document
     type: domain-object
@@ -313,6 +332,58 @@ domainObjects:
         valueType: array
         required: false
 
+  - id: object.confidence-evaluator
+    type: domain-object
+    name: 置信度评估引擎
+    kind: service
+    description: >-
+      置信度评估引擎负责对 IR 中的每个条目计算有效置信度，并按三级阈值分层——置信度 ≥ 0.7
+      的条目可直接执行（auto），0.4 ≤ 置信度 < 0.7 标记为警告可选项（warn），置信度 < 0.4
+      的条目拒绝自动执行、必须由用户抉择（blocked）。
+    status: active
+    origin: user
+    confidence: 0.95
+    maturity: confirmed
+    confirmation: user-confirmed
+    attributes:
+      - name: autoExecuteThreshold
+        valueType: number
+        required: true
+      - name: warnExecuteThreshold
+        valueType: number
+        required: true
+    lifecycle:
+      - designed
+      - implemented
+      - validated
+
+  - id: object.draft-session-manager
+    type: domain-object
+    name: 草案会话管理器
+    kind: service
+    description: >-
+      草案会话管理器负责管理从 sketch 到 final 的五阶段渐进式文档构建过程。它跟踪对话轮次、
+      维护区块覆盖度分析、生成待回答问题清单，并在每个阶段为 Agent 提供专门的提示策略。
+    status: active
+    origin: user
+    confidence: 0.93
+    maturity: confirmed
+    confirmation: user-confirmed
+    attributes:
+      - name: currentStage
+        valueType: DraftStage
+        required: true
+      - name: sectionStatuses
+        valueType: array
+        required: true
+      - name: pendingQuestions
+        valueType: array
+        required: true
+    lifecycle:
+      - designed
+      - implemented
+      - validated
+
 invariants:
   - id: invariant.ids-stable-across-layers
     type: invariant
@@ -418,6 +489,37 @@ behaviors:
     rollback:
       - 任一阶段失败都不得伪造已同步状态
       - 失败阶段必须保留输入提交、diff 和错误上下文，供人工审查或重试
+    status: active
+
+  - id: behavior.confidence-tiered-execution
+    type: behavior
+    title: 基于置信度分级的自动执行策略
+    trigger: Agent 准备对 IR 条目执行变更或生成操作
+    flow:
+      - 对目标条目调用置信度评估引擎，获取有效置信度
+      - 置信度 ≥ 0.7 → auto 层级，直接执行并记录
+      - 0.4 ≤ 置信度 < 0.7 → warn 层级，执行但显示警告和备选方案
+      - 置信度 < 0.4 → blocked 层级，拒绝执行，展示选项让用户抉择
+    failureMode:
+      - 当置信度评估引擎不可用时，所有条目回退到 warn 层级
+    rollback:
+      - blocked 条目的选项选择在用户确认前不得写入 IR
+    status: active
+
+  - id: behavior.progressive-draft-authoring
+    type: behavior
+    title: 渐进式多轮文档构建流程
+    trigger: 用户发起新的意图文档构建会话
+    flow:
+      - 创建草案会话，初始阶段为 sketch
+      - 每个阶段的 Agent 提示策略独立生成——sketch 阶段鼓励发散，draft 阶段收敛成结构化
+      - 每轮对话结束后分析区块覆盖度和待回答问题
+      - 当覆盖率和已确认比例达到阶段阈值时，提示用户可以推进到下一阶段
+      - 到达 final 阶段后，文档视为可发布
+    failureMode:
+      - 如果用户长时间停留在某阶段，生成提示建议推进或拆分文档
+    rollback:
+      - 阶段推进后不可回退，但可在当前阶段内修正内容
     status: active
 
 constraints:
@@ -551,6 +653,58 @@ interfaces:
     compatibility: 失败信息必须可回溯到具体提交，不得出现不可定位的隐式修改
     status: active
 
+  - id: interface.confidence-evaluation
+    type: interface
+    name: 置信度评估接口
+    kind: api
+    contract: 接收 IR 文档和可选阈值，返回按置信度分级的执行计划。
+    inputs:
+      - name: document
+        type: IntentIrDocument
+        description: 待评估的完整 IR 文档
+      - name: thresholds
+        type: ConfidenceThresholds
+        description: 可选的自定义阈值，默认 autoExecute=0.7, warnExecute=0.4
+    outputs:
+      - name: executionPlan
+        type: ExecutionPlan
+        description: 包含 auto/warn/blocked 三个层级的条目列表
+      - name: interactiveView
+        type: InteractiveExecutionView
+        description: 面向用户的交互视图，包含可操作选项
+    versioning: 阈值默认值可调但接口签名保持稳定
+    compatibility: 新增评估维度不得改变已有三级分类的语义
+    status: active
+
+  - id: interface.draft-management
+    type: interface
+    name: 草案管理接口
+    kind: api
+    contract: 提供草案创建、阶段推进、覆盖度分析和 Agent 提示策略生成能力。
+    inputs:
+      - name: documentId
+        type: string
+        description: 目标文档标识
+      - name: stage
+        type: DraftStage
+        description: 当前或目标草案阶段
+      - name: conversationHistory
+        type: array
+        description: 已有的对话轮次
+    outputs:
+      - name: draftSession
+        type: DraftSession
+        description: 当前草案会话状态
+      - name: agentPromptStrategy
+        type: AgentPromptStrategy
+        description: 当前阶段的 Agent 提示策略
+      - name: pendingQuestions
+        type: array
+        description: 当前阶段待向用户确认的问题列表
+    versioning: 阶段枚举稳定，新增阶段只通过扩展不通过修改
+    compatibility: 提示策略格式可演进但必须保持 systemPrompt 字段
+    status: active
+
 acceptance:
   - id: acceptance.project-can-be-modeled
     type: acceptance
@@ -666,6 +820,36 @@ acceptance:
       - interface.git-driven-delivery
     status: active
 
+  - id: acceptance.confidence-tiers-work
+    type: acceptance
+    title: 置信度三级分层可正确执行
+    method: 单元测试与集成测试
+    expectedResult: 置信度 ≥ 0.7 的条目被分入 auto 可直接执行；0.4 ≤ 置信度 < 0.7 被分入 warn 执行并警告；< 0.4 被分入 blocked 拒绝自动执行。
+    linkedItems:
+      - object.confidence-evaluator
+      - behavior.confidence-tiered-execution
+    status: active
+
+  - id: acceptance.draft-stages-advance
+    type: acceptance
+    title: 草案阶段可按覆盖度推进
+    method: 单元测试
+    expectedResult: 当区块覆盖率和已确认比例达到阶段阈值时，系统允许推进到下一阶段；未达标时拒绝推进。
+    linkedItems:
+      - object.draft-session-manager
+      - behavior.progressive-draft-authoring
+    status: active
+
+  - id: acceptance.agent-prompt-per-stage
+    type: acceptance
+    title: 每个草案阶段有独立的 Agent 提示策略
+    method: 单元测试与样例验证
+    expectedResult: sketch 阶段的提示策略鼓励发散和头脑风暴；draft 阶段收敛为结构化输出；review 阶段聚焦缺项和一致性。
+    linkedItems:
+      - object.draft-session-manager
+      - interface.draft-management
+    status: active
+
 decisions:
   - id: decision.dual-layer-model
     type: decision
@@ -737,6 +921,33 @@ decisions:
     decision: 扩展包机制不阻塞当前 CLI 实现阶段，但会作为第二阶段入口项，在同步器 MVP 完成后进入实现。
     tradeoffs:
       - 可以保持当前主线聚焦，但会推迟扩展能力的工程验证
+    status: active
+
+  - id: decision.confidence-tiered-execution-over-full-blocking
+    type: decision
+    title: 采用置信度分级执行，而非全量阻塞或全量放行
+    context: 全量阻塞会严重降低多轮交互效率，全量放行则会导致低置信度内容不受控地进入下游。
+    decision: 按三级阈值（auto ≥ 0.7、warn 0.4–0.7、blocked < 0.4）分别处理，在效率与安全之间取得平衡。
+    tradeoffs:
+      - 阈值切分可能不精确，但可通过用户反馈和统计持续校准
+    status: active
+
+  - id: decision.progressive-draft-over-single-pass
+    type: decision
+    title: 采用渐进式多阶段草案，而非一次性完成
+    context: 用户的意图不可能在一轮对话中完整表达，一次性要求完整文档会导致信息遗漏和用户体验断裂。
+    decision: 将文档构建拆分为 sketch → outline → draft → review → final 五个阶段，每个阶段有独立的 Agent 提示策略。
+    tradeoffs:
+      - 增加了阶段管理的系统复杂度，但显著提升了用户体验和文档完整性
+    status: active
+
+  - id: decision.draft-as-maturity-not-format
+    type: decision
+    title: 草案阶段是语义成熟度而非文档格式的变化
+    context: 如果将草案阶段定义为"用不同格式写同一内容"，会导致每个阶段都需要转换成本。
+    decision: 草案阶段是内容成熟度的渐进——sketch 到 final 的区别在于覆盖度、确认比例和收敛程度，而非文档格式或结构的变化。
+    tradeoffs:
+      - 阶段判定依赖覆盖度分析而非格式检查，需要更精确的语义分析能力
     status: active
 
 openIssues:

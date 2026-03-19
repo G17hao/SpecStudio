@@ -119,6 +119,28 @@ Intent IR 项目要做的，不是另一个代码补全工具，而是一套面�
 1. acceptance.milestone-doc-set-complete
 2. acceptance.sync-loop-design-complete
 
+### 支持置信度驱动的渐进式文档构建
+
+- 标识：goal.confidence-driven-progressive-authoring
+- 优先级：P0
+- 当前状态：生效中
+- 来源：用户明确输入
+- 成熟度：已确认
+- 确认状态：用户已确认
+
+用户不可能一轮就把意图表达完整。系统必须支持多轮对话中逐步收敛——从模糊草图到可编译的正式文档，并且置信度高的内容可以直接执行、置信度低的内容以选项方式呈现给用户。
+
+成功标准：
+
+1. 系统能自动将 IR 条目按置信度分为可直接执行、需确认和不可执行三个层级
+2. 可读文档支持从 sketch 到 final 的五阶段渐进构建
+3. 每个草案阶段有对应的 Agent 提示策略，控制 Agent 的输出行为
+
+对应验证：
+
+1. acceptance.confidence-tiers-work
+2. acceptance.draft-stages-advance
+
 ## 4. 系统分层
 
 ### 可读文档层
@@ -285,6 +307,77 @@ MVP 首批落地 agent：
 4. 编排 agent
 说明：第一阶段先做最小编排逻辑，再逐步独立为完整 agent
 
+### 置信度评估引擎
+
+- 标识：object.confidence-evaluator
+- 类型：service
+- 当前状态：生效中
+- 来源：用户明确输入
+- 置信度：0.95
+- 成熟度：已确认
+- 确认状态：用户已确认
+
+置信度评估引擎负责对 IR 中的每个条目计算有效置信度，并按三级阈值分层——置信度 ≥ 0.7 的条目可直接执行（auto），0.4 ≤ 置信度 < 0.7 标记为警告可选项（warn），置信度 < 0.4 的条目拒绝自动执行、必须由用户抉择（blocked）。
+
+核心能力：
+
+1. 根据条目的 origin、confidence、maturity、confirmation 和 alternatives 计算有效置信度
+2. 用户确认（user-confirmed）或成熟度为已审查（reviewed）时，自动提升置信度
+3. 存在多个备选方案时，降低置信度以提示歧义
+4. 输出结构化的执行计划（ExecutionPlan），按 auto / warn / blocked 分组
+5. 输出面向 UI 的交互视图（InteractiveExecutionView），每个条目附带"查看说明"和"选择/确认"两个操作按钮
+
+关键属性：
+
+1. autoExecuteThreshold: number，必填，默认 0.7
+2. warnExecuteThreshold: number，必填，默认 0.4
+
+生命周期：
+
+1. designed
+2. implemented
+3. validated
+
+### 草案会话管理器
+
+- 标识：object.draft-session-manager
+- 类型：service
+- 当前状态：生效中
+- 来源：用户明确输入
+- 置信度：0.93
+- 成熟度：已确认
+- 确认状态：用户已确认
+
+草案会话管理器负责管理从 sketch 到 final 的五阶段渐进式文档构建过程。它跟踪对话轮次、维护区块覆盖度分析、生成待回答问题清单，并在每个阶段为 Agent 提供专门的提示策略。
+
+五个阶段：
+
+1. sketch — 用户自由描述想法，Agent 提取关键要素，不追问细节
+2. outline — Agent 生成结构大纲，标注已知/待定/假设，高置信度直接填入
+3. draft — 逐区块填充详细内容，≥0.7 直接写入，0.4-0.7 标记警告，<0.4 列出备选方案
+4. review — 所有区块就绪，交叉校验一致性，汇总待确认清单
+5. final — 用户确认所有待决项，清除模糊标记，输出正式可读文档
+
+核心能力：
+
+1. 对话轮次管理：记录 user/agent 交互，标注每轮提取的意图和解决的条目
+2. 区块覆盖度分析：对 IR 的 9 个区块标注 empty / partial / complete / confirmed
+3. 阶段推进门控：每个阶段有必须满足的前置条件，不满足则阻塞推进
+4. 待回答问题生成：结合置信度评估的 blocked/warn 结果，自动生成 blocking / important / optional 三级问题
+5. Agent 提示策略：每个阶段生成独立的 systemPrompt、behaviorRules、outputFormat 和 confidenceGuidance
+
+关键属性：
+
+1. currentStage: DraftStage，必填
+2. sectionStatuses: array，必填
+3. pendingQuestions: array，必填
+
+生命周期：
+
+1. designed
+2. implemented
+3. validated
+
 ## 5. 关键不变量
 
 ### 条目标识在两层之间必须稳定
@@ -445,6 +538,62 @@ MVP 首批落地 agent：
 
 1. 任一阶段失败都不得伪造“已同步”状态
 2. 失败阶段必须保留输入提交、diff 和错误上下文，供人工审查或重试
+
+### 按置信度分层执行
+
+- 标识：behavior.confidence-tiered-execution
+- 当前状态：生效中
+
+触发条件：
+
+用户要求执行一批 IR 条目的操作（如同步、生成、确认）。
+
+主流程：
+
+1. 对所有涉及条目运行置信度评估
+2. 置信度 ≥ 0.7（auto）的条目直接执行，不打断用户
+3. 置信度在 0.4-0.7（warn）的条目执行但标记为警告，在交互界面中显示为可选项
+4. 置信度 < 0.4（blocked）的条目拒绝自动执行，在交互界面中显示为必须决策的列表
+5. 对 blocked 和 warn 条目，如果存在 alternatives，在列表中展示各备选方案的说明和选中按钮
+6. 输出面向 UI 的交互视图，包含 readyToExecute、warnings、blocked 三组及整体状态消息
+
+失败语义：
+
+1. 当所有条目都是 blocked 时，整体状态为"blocked"，不执行任何操作
+2. 当存在 warn 但无 blocked 时，整体状态为"needs-attention"，可继续执行
+
+回滚要求：
+
+1. 被标记为 warn 的条目如果用户事后拒绝，其操作结果必须可回退
+
+### 渐进式草案构建
+
+- 标识：behavior.progressive-draft-authoring
+- 当前状态：生效中
+
+触发条件：
+
+用户开启新项目或在对话中逐步描述需求。
+
+主流程：
+
+1. 系统创建 draft session，初始阶段为 sketch
+2. Agent 按当前阶段的提示策略输出适当粒度的内容
+3. sketch 阶段：提取关键要素（想做什么、给谁用、核心约束），输出要素清单和假设列表
+4. outline 阶段：将要素映射到 IR 区块大纲，高置信度直接填入、低置信度占位
+5. draft 阶段：逐区块填充详细内容，模糊项标记 ⚠️ 或 ❓，附带 alternatives
+6. review 阶段：不新增内容，交叉校验区块间一致性，生成待确认清单
+7. final 阶段：应用用户确认，清除模糊标记，输出正式可读文档
+8. 每次阶段推进前检查门控条件（必填区块有内容、无 blocked 条目、阻塞性问题已回答）
+
+失败语义：
+
+1. 当门控条件不满足时，阻止阶段推进并输出阻塞原因
+2. Agent 在 sketch 阶段不应追问过多细节，避免将用户拒之门外
+
+回滚要求：
+
+1. 任何阶段的草案都可以回退到上一阶段重新填充
 
 ## 7. 工程约束
 
@@ -612,6 +761,76 @@ MVP 版输入输出收敛：
 说明：当前阶段建议写入结构层的变更补丁
 5. blockingIssues
 说明：阻塞继续执行的关键问题列表
+
+### 置信度评估接口
+
+- 标识：interface.confidence-evaluation
+- 类型：cli
+- 当前状态：生效中
+
+该接口对 IR 中的所有条目进行置信度评估，输出分层执行计划或面向 UI 的交互视图。
+
+输入：
+
+1. structuredManifestPath: string
+说明：结构清单层 YAML 文件路径
+2. autoThreshold: number
+说明：可选，auto 层阈值，默认 0.7
+3. warnThreshold: number
+说明：可选，warn 层阈值，默认 0.4
+4. interactive: boolean
+说明：是否输出面向 UI 的交互视图
+
+输出：
+
+1. executionPlan: object
+说明：含 autoItems、warnItems、blockedItems 和 summary 的分层执行计划
+2. interactiveView: object
+说明：含 readyToExecute 列表、warnings 列表（附 explain/select 按钮）、blocked 列表和整体状态消息
+
+版本策略：
+
+优先保持三级分层语义和阈值接口稳定。
+
+兼容性要求：
+
+新增的置信度字段不影响已有的 IR 加载和校验流程。
+
+### 草案管理接口
+
+- 标识：interface.draft-management
+- 类型：cli
+- 当前状态：生效中
+
+该接口提供草案生命周期管理的命令面，包括创建会话、查看状态、获取提示策略和检查阶段推进条件。
+
+输入：
+
+1. subcommand: string
+说明：init、status、prompt、advance 之一
+2. structuredManifestPath: string
+说明：可选，用于分析区块覆盖度和生成提示策略上下文
+3. stage: string
+说明：可选，指定当前阶段（sketch、outline、draft、review、final）
+
+输出：
+
+1. session: object
+说明：init 时返回新创建的 draft session
+2. draftStatus: object
+说明：status 时返回区块覆盖度、待回答问题和置信度摘要
+3. promptStrategy: object
+说明：prompt 时返回当前阶段的 systemPrompt、behaviorRules、outputFormat 和 confidenceGuidance
+4. transitionCheck: object
+说明：advance 时返回是否可推进、阻塞原因和建议
+
+版本策略：
+
+优先保持五阶段语义和提示策略接口稳定。
+
+兼容性要求：
+
+各阶段的提示策略可以独立演进，不应互相耦合。
 
 ## 9. 验收标准
 
@@ -789,6 +1008,53 @@ MVP 版输入输出收敛：
 1. behavior.git-driven-intent-delivery
 2. interface.git-driven-delivery
 
+### 置信度分层执行有效
+
+- 标识：acceptance.confidence-tiers-work
+- 方法：单元测试与集成验证
+- 当前状态：生效中
+
+期望结果：
+
+对给定 IR 运行置信度评估后，高置信度条目（≥0.7）归入 auto、中置信度（0.4-0.7）归入 warn、低置信度（<0.4）归入 blocked，且交互视图中每个 warn/blocked 条目都附带操作按钮。
+
+关联条目：
+
+1. goal.confidence-driven-progressive-authoring
+2. object.confidence-evaluator
+3. behavior.confidence-tiered-execution
+
+### 草案阶段可推进
+
+- 标识：acceptance.draft-stages-advance
+- 方法：单元测试与集成验证
+- 当前状态：生效中
+
+期望结果：
+
+当必填区块有内容且无阻塞性问题时，draft session 可以从当前阶段推进到下一阶段；阶段推进被阻塞时，输出明确的阻塞原因。
+
+关联条目：
+
+1. goal.confidence-driven-progressive-authoring
+2. object.draft-session-manager
+3. behavior.progressive-draft-authoring
+
+### Agent 提示策略按阶段差异化
+
+- 标识：acceptance.agent-prompt-per-stage
+- 方法：输出审查与行为规则检查
+- 当前状态：生效中
+
+期望结果：
+
+sketch 阶段的 Agent 只提取要素不追问细节，draft 阶段的 Agent 按置信度标记模糊项，review 阶段的 Agent 不新增内容只做校验，各阶段行为清晰分离。
+
+关联条目：
+
+1. object.draft-session-manager
+2. behavior.progressive-draft-authoring
+
 ## 10. 关键决策
 
 ### 采用双层表示，而不是只保留单一文档形态
@@ -926,6 +1192,57 @@ Core 与同步器主线仍处于第一阶段收敛期，如果立即并行实现
 权衡：
 
 1. 可以保持当前主线聚焦，但会推迟扩展能力的工程验证
+
+### 置信度高的内容直接执行、低的以选项呈现，而不是全部阻塞
+
+- 标识：decision.confidence-tiered-execution-over-full-blocking
+- 当前状态：生效中
+
+背景：
+
+GPT 等模型倾向于把所有细节都丢给用户决策，但用户对大部分细枝末节并不关心。全阻塞会导致用户疲于确认，全放行又会导致错误不可控。
+
+决策：
+
+采用三级阈值策略：高置信度（≥0.7）直接执行、中置信度（0.4-0.7）执行但标记为可选项、低置信度（<0.4）拒绝执行并要求用户选择。阈值可由用户自定义。
+
+权衡：
+
+1. 比全阻塞更友好、比全放行更安全，但需要置信度评估足够准确
+
+### 采用五阶段渐进式草案构建，而不是一轮生成完整文档
+
+- 标识：decision.progressive-draft-over-single-pass
+- 当前状态：生效中
+
+背景：
+
+如果系统试图在一轮对话中就输出完整可读文档，Agent 只能大量猜测和编造细节。用户实际上需要多轮交互才能收敛意图。
+
+决策：
+
+将可读文档的构建分为 sketch → outline → draft → review → final 五个阶段，每个阶段有独立的 Agent 提示策略控制输出粒度和行为边界。
+
+权衡：
+
+1. 多阶段增加了交互轮次，但每一轮的输出都更可控、更可验证
+
+### 草案是可读文档的成熟度阶段，而不是独立的文件格式
+
+- 标识：decision.draft-as-maturity-not-format
+- 当前状态：生效中
+
+背景：
+
+如果草案是一种独立文件格式，就需要额外的格式转换步骤和工具链。如果草案只是可读文档的不同成熟度状态，现有的解析、同步和校验流程可以完全复用。
+
+决策：
+
+草案不是新格式。草稿阶段的可读文档里带 ⚠️ 和 ❓ 标记标注模糊项，final 阶段的文档干干净净。区别仅在于 session 管理的 stage 状态和条目元数据。
+
+权衡：
+
+1. 避免了格式增殖，但要求 Agent 和 parser 能正确处理带标记的文档
 
 ## 11. 待确认问题
 
