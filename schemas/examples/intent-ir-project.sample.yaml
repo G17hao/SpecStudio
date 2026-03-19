@@ -1346,6 +1346,22 @@ decisions:
       - 要求前端和后端在同一台机器或共享文件系统上运行，远程协作需要通过 Git 推拉实现
     status: active
 
+  - id: decision.single-file-ir-until-scale-requires-split
+    type: decision
+    title: 单文件 IR 直到规模迫使拆分
+    context: >-
+      随着讨论轮次增加，YAML 结构层从初始几百行增长到约 1400 行 / 58KB。拆分为多文件的代价是所有 CLI 命令和同步器都要改为多文件输入，
+      测试用例全部需要修改，而当前规模完全在 LLM 上下文窗口和 Git diff 的舒适区内。
+    decision: >-
+      当前阶段维持单文件 IR。拆分阈值为 YAML 超过 5000 行 / 200KB，或出现多个独立子系统各自有独立的 goal → behavior → acceptance 链，
+      或多人频繁并发编辑导致 Git 冲突率显著上升。届时按自然边界拆分为索引文件 + 领域分片（core / flows / surface / decisions），
+      每个分片通过 partOf 字段关联回主文件，CLI 命令接受目录或 glob 作为输入。
+    tradeoffs:
+      - 单文件在当前规模下 LLM 上下文窗口完全容纳（58KB ≈ 20K token），Git diff 表现良好
+      - 延迟拆分避免了对所有 CLI 命令和同步器的大规模改动，维持开发节奏
+      - 明确的拆分阈值和拆分方案意味着不会在需要时措手不及
+    status: active
+
 openIssues:
   - id: issue.build-cli-next
     type: open-issue
