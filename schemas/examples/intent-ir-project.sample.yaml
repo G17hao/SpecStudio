@@ -217,27 +217,22 @@ domainObjects:
       - prototyped
       - validated
 
-  - id: object.intent-intake-agent
+  - id: object.intent-editing-agent
     type: domain-object
-    name: 意图输入 agent
+    name: 意图编辑 agent
     kind: agent
-    description: 从自然语言、讨论记录和文档中抽取候选目标、对象、规则和验收。
-    status: draft
-    origin: llm-inferred
-    confidence: 0.93
-    maturity: proposed
-    confirmation: user-confirmed
-
-  - id: object.readable-modeling-agent
-    type: domain-object
-    name: 可读文档建模 agent
-    kind: agent
-    description: 将候选语义组织成适合人类协作的可读文档层。
+    description: >-
+      前端人机交互的统一入口（由原意图输入 agent 与可读文档建模 agent 合并而成）。具有两种工作模式：
+      对话模式下从用户自然语言指令中抽取意图并直接生成 IR 变更；
+      建模模式下当用户直接编辑文档时切换为审查和建模角色。
     status: active
-    origin: llm-inferred
-    confidence: 0.93
+    origin: user
+    confidence: 0.95
     maturity: proposed
     confirmation: user-confirmed
+    absorbs:
+      - object.intent-intake-agent
+      - object.readable-modeling-agent
 
   - id: object.structured-normalization-agent
     type: domain-object
@@ -265,7 +260,9 @@ domainObjects:
     type: domain-object
     name: 校验与审查 agent
     kind: agent
-    description: 检查缺项、冲突、不可验证项和编译就绪度。
+    description: >-
+      检查缺项、冲突、不可验证项和编译就绪度。审查作为工作台内建能力，
+      在每次关键操作（提交、同步、阶段推进）时自动触发，而非独立调度。
     status: active
     origin: llm-inferred
     confidence: 0.95
@@ -560,7 +557,7 @@ behaviors:
     trigger: 用户新增意图、修改现有定义，或系统进入同步、校验和生成阶段
     flow:
       - 编排 agent 判断当前输入属于新增、修改、确认还是冲突修复
-      - 调用意图输入 agent 或可读文档建模 agent 处理前端语义
+      - 调用意图编辑 agent 处理前端语义（对话模式或建模模式）
       - 调用结构归一化 agent 更新结构清单层
       - 调用校验与审查 agent 输出缺项和风险
       - 必要时调用决策与提案 agent 形成待确认提案
@@ -915,6 +912,28 @@ interfaces:
     compatibility: 前端和后端评估报文格式独立演进，但阻塞报告结构在两端必须一致
     status: active
 
+  - id: interface.agent-suggestion-card
+    type: interface
+    name: Agent 建议卡片接口
+    kind: ui-component
+    contract: >-
+      定义 Agent 主动建议下一步时输出的判断卡片格式。每轮任务完成后以 1-3 张卡片呈现建议，
+      每张包含动作标题、理由、影响估计和执行按钮。卡片是临时性的，不进入 IR。
+    inputs:
+      - name: currentIrState
+        type: object
+        description: 当前 IR 状态摘要（覆盖度、待确认项、未解决问题）
+      - name: completedTaskSummary
+        type: string
+        description: 本轮完成的任务摘要
+    outputs:
+      - name: suggestionCards
+        type: array
+        description: 1-3 张判断卡片，每张含 actionTitle、reason、impactEstimate、executeAction
+    versioning: 核心四字段（actionTitle、reason、impactEstimate、executeAction）必须保持稳定
+    compatibility: 卡片格式与 behavior.agent-proactive-suggestion 的输出规格一致
+    status: active
+
 acceptance:
   - id: acceptance.project-can-be-modeled
     type: acceptance
@@ -1014,7 +1033,7 @@ acceptance:
     type: acceptance
     title: MVP 首批五个 agent 可以跑通最小闭环
     method: MVP 方案审查
-    expectedResult: 仅依赖可读文档建模、结构归一化、映射与同步、校验与审查、编排五个 agent，即可完成从文档输入到结构收敛、差异比较和风险提示的最小闭环。
+    expectedResult: 仅依赖意图编辑、结构归一化、映射与同步、校验与审查、编排五个 agent，即可完成从文档输入到结构收敛、差异比较和风险提示的最小闭环。
     linkedItems:
       - behavior.orchestrate-agent-pipeline
       - constraint.minimal-sync-scope
@@ -1128,7 +1147,7 @@ decisions:
     type: decision
     title: MVP 第一阶段强制落地五个核心 agent
     context: 如果第一阶段就要求完整 agent 链全部实现，会明显扩大原型范围并稀释同步闭环验证目标，但如果完全缺少编排 agent，又会让最小闭环缺少稳定的调度边界。
-    decision: MVP 第一阶段强制落地可读文档建模、结构归一化、映射与同步、校验与审查、编排五个 agent，其余 agent 可先以规则或简化逻辑代替。
+    decision: MVP 第一阶段强制落地意图编辑、结构归一化、映射与同步、校验与审查、编排五个 agent，其余 agent 可先以规则或简化逻辑代替。
     tradeoffs:
       - 首版复杂度高于四 agent 方案，但能更早验证稳定的调度边界
     status: active
@@ -1201,6 +1220,34 @@ decisions:
       - 前端可能放行后端无法实现的变更，但通过阻塞反馈可以及时回退
     status: active
 
+  - id: decision.suggestion-as-judgment-not-choice
+    type: decision
+    title: 建议以判断卡片呈现，而非选择菜单
+    context: >-
+      传统的 AI 助手倾向于列出多个等权重的选项让用户选择，这本质上是把决策推给用户。
+      如果 agent 对当前状态有足够的分析能力，它应该给出判断而非罗列选项。
+    decision: >-
+      Agent 的建议以判断卡片形式呈现，每张卡片包含动作标题、理由、影响估计和执行按钮。
+      最多 3 张卡片，第一张是最高优先级推荐。卡片是临时性的，不进入 IR。用户选择执行或忽略。
+    tradeoffs:
+      - agent 的判断可能不准确，但用户审查一个判断比在五个等权重选项中选择更快
+      - 卡片上限为 3 避免选择疲劳，但可能遗漏用户真正想要的方向——此时用户可以直接给出新指令
+    status: active
+
+  - id: decision.review-as-workbench-capability
+    type: decision
+    title: 审查是工作台内建能力，而非独立 agent
+    context: >-
+      最初设计中校验与审查被视为独立 agent。但在实际交互模式下，审查更像是工作台的一种持续能力——
+      每次提交、每次同步都需要审查，它不是一个被"调度"的独立角色，而是融入工作流的基础设施。
+    decision: >-
+      审查不作为独立 agent 存在，而是作为校验与审查 agent 的内建能力嵌入文档编辑工作台。
+      工作台在每次关键操作（提交、同步、阶段推进）时自动触发审查检查，用户无需显式调用。
+    tradeoffs:
+      - 减少了 agent 调度的复杂度，但审查逻辑与工作台耦合更紧
+      - 审查覆盖面更广（自动触发 vs 显式调度），但可能增加工作台的职责范围
+    status: active
+
   - id: decision.agent-generates-user-steers
     type: decision
     title: Agent 主写用户操控，而非用户主写 Agent 审
@@ -1253,7 +1300,7 @@ openIssues:
   - id: issue.agent-scope-for-mvp
     type: open-issue
     title: 第一版需要落地多少个 agent
-    description: 已确认 MVP 第一阶段落地五个核心 agent：可读文档建模、结构归一化、映射与同步、校验与审查、编排。
+    description: 已确认 MVP 第一阶段落地五个核心 agent：意图编辑、结构归一化、映射与同步、校验与审查、编排。
     kind: scope
     blocking: false
     neededInput: []

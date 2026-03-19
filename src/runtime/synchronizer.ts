@@ -55,6 +55,7 @@ const SECTION_TITLE_MAP: Partial<Record<SectionKey, string>> = {
 };
 
 const AGENT_ID_MAP: Record<string, string> = {
+  "意图编辑 agent": "object.intent-editing-agent",
   "意图输入 agent": "object.intent-intake-agent",
   "可读文档建模 agent": "object.readable-modeling-agent",
   "结构归一化 agent": "object.structured-normalization-agent",
@@ -66,6 +67,7 @@ const AGENT_ID_MAP: Record<string, string> = {
 };
 
 const AGENT_DEFAULTS: Record<string, Partial<DomainObject>> = {
+  "object.intent-editing-agent": { origin: "user", confidence: 0.95, maturity: "proposed", confirmation: "unconfirmed", status: "active" },
   "object.intent-intake-agent": { origin: "llm-inferred", confidence: 0.93, maturity: "proposed", confirmation: "unconfirmed", status: "draft" },
   "object.readable-modeling-agent": { origin: "llm-inferred", confidence: 0.93, maturity: "proposed", confirmation: "unconfirmed", status: "draft" },
   "object.structured-normalization-agent": { origin: "llm-inferred", confidence: 0.94, maturity: "proposed", confirmation: "unconfirmed", status: "draft" },
@@ -538,6 +540,7 @@ function deriveAgentObjects(item: ReadableItem, current: DomainObject[], interfa
   const agentNames = item.blocks
     .filter((block): block is Extract<ContentBlock, { kind: "list" }> => block.kind === "list")
     .flatMap((block) => block.items)
+    .map((entry) => entry.replace(/（.*）$/, "").trim())
     .filter((entry) => entry.endsWith("agent"));
 
   for (let index = 0; index < Math.min(agentNames.length, roleDescriptions.length); index += 1) {
