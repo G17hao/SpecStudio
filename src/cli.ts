@@ -2,12 +2,16 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DEFAULT_CONFIDENCE_THRESHOLDS } from "./ir/confidenceModel";
+import { loadCompilationSpec } from "./ir/loadCompilationSpec";
 import { loadIntentIrDocument } from "./ir/loadIntentIr";
 import { DeliveryRequest, OrchestrationRequest } from "./ir/model";
 import { summarizeIntentIr } from "./ir/summarizeIntentIr";
 import { validateIntentIr } from "./ir/validateIntentIr";
 import { parseReadableDocument } from "./readable/parseReadable";
+import { buildInteractiveView, evaluateConfidence } from "./runtime/confidenceEvaluator";
 import { planGitDrivenDelivery } from "./runtime/delivery";
+import { generateIntentProject } from "./runtime/generator";
 import { orchestrateIntent } from "./runtime/orchestrator";
 import { buildProposalReportFromReadable, diffIntentIrDocuments, dumpIntentIrDocument, materializeReadableIntent, syncReadableIntent } from "./runtime/synchronizer";
 
@@ -47,6 +51,12 @@ function main(): void {
       return;
     case "sync":
       runSync(args.slice(1));
+      return;
+    case "generate":
+      runGenerate(args.slice(1));
+      return;
+    case "evaluate":
+      runEvaluate(args.slice(1));
       return;
     default:
       console.error(`Unsupported command: ${command}`);
@@ -254,6 +264,61 @@ function runSync(args: string[]): void {
   }
 }
 
+function runGenerate(args: string[]): void {
+  const targetPath = args[0];
+  const compilationPath = args[1];
+  const outRoot = readOption(args, "--out-root");
+
+  if (!targetPath || !compilationPath) {
+    console.error("Missing YAML IR path or compilation spec path.");
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const document = loadIntentIrDocument(targetPath);
+  const compilationSpec = loadCompilationSpec(compilationPath);
+  const result = generateIntentProject(document, compilationSpec, { outRoot });
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+
+  if (!result.readiness.ok) {
+    process.exitCode = 1;
+  }
+}
+
+function runEvaluate(args: string[]): void {
+  const targetPath = args.find((arg) => !arg.startsWith("--"));
+  const autoThreshold = readOption(args, "--auto-threshold");
+  const warnThreshold = readOption(args, "--warn-threshold");
+  const interactive = args.includes("--interactive");
+
+  if (!targetPath) {
+    console.error("Missing YAML IR path.");
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const thresholds = {
+    autoExecute: autoThreshold ? parseFloat(autoThreshold) : DEFAULT_CONFIDENCE_THRESHOLDS.autoExecute,
+    warnExecute: warnThreshold ? parseFloat(warnThreshold) : DEFAULT_CONFIDENCE_THRESHOLDS.warnExecute,
+  };
+
+  const document = loadIntentIrDocument(targetPath);
+  const plan = evaluateConfidence(document, thresholds);
+
+  if (interactive) {
+    const view = buildInteractiveView(plan);
+    process.stdout.write(`${JSON.stringify(view, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+  }
+
+  if (!plan.summary.canProceed) {
+    process.exitCode = 1;
+  }
+}
+
 function loadReadableDocument(targetPath: string) {
   const absolutePath = path.resolve(process.cwd(), targetPath);
   const markdown = readFileSync(absolutePath, "utf8");
@@ -283,6 +348,8 @@ function printHelp(): void {
     "  intent diff <readable-markdown-path> <yaml-path>",
     "  intent materialize <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk] [--print-yaml]",
     "  intent sync <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk]",
+    "  intent generate <yaml-path> <compilation-path> [--out-root <directory>]",
+    "  intent evaluate <yaml-path> [--auto-threshold <0-1>] [--warn-threshold <0-1>] [--interactive]",
     "",
     "Examples:",
     "  npm run parse -- docs/examples/intent-ir-project-readable.sample.md",
@@ -295,6 +362,9 @@ function printHelp(): void {
     "  npm run diff:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml",
     "  npm run materialize -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/materialized.yaml",
     "  npm run sync:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/synced.yaml",
+    "  npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml",
+    "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml",
+    "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml --interactive",
   ];
 
   process.stdout.write(`${lines.join("\n")}\n`);

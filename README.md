@@ -38,6 +38,7 @@
 1. 可读 Markdown 文档解析为规范化 JSON
 2. YAML IR 的加载、校验、概要检查、编排与交付计划
 3. 可读文档层到结构清单层的提案、差异、materialize 与 sync
+4. 在 compile gate 通过后，将结构化 IR 生成到 `src/generated/` 下的受控代码产物
 
 安装依赖：
 
@@ -103,4 +104,10 @@ npm run materialize -- docs/examples/intent-ir-project-readable.sample.md schema
 
 ```bash
 npm run sync:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/synced.yaml
+```
+
+执行受控代码生成：
+
+```bash
+npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml
 ```

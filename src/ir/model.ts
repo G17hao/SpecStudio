@@ -19,6 +19,13 @@ export interface IntentIrAttribute {
   description?: string;
 }
 
+export interface IntentIrAlternative {
+  optionId: string;
+  label: string;
+  description?: string;
+  confidence?: number;
+}
+
 export interface IntentIrCommonItem {
   id: string;
   type: string;
@@ -30,6 +37,8 @@ export interface IntentIrCommonItem {
   confidence?: number;
   maturity?: string;
   confirmation?: string;
+  alternatives?: IntentIrAlternative[];
+  assumptions?: string[];
 }
 
 export interface Goal extends IntentIrCommonItem {

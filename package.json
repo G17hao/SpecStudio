@@ -9,6 +9,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "generate:code": "npm run build --silent && node dist/cli.js generate",
+    "evaluate:ir": "npm run build --silent && node dist/cli.js evaluate",
     "parse": "npm run build --silent && node dist/cli.js parse",
     "parse:project": "npm run build --silent && node dist/cli.js parse docs/examples/intent-ir-project-readable.sample.md",
     "validate:ir": "npm run build --silent && node dist/cli.js validate-ir",

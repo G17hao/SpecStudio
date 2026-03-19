@@ -20,8 +20,8 @@
     externalDependencies:
       - typescript
       - js-yaml
-      - @types/node
-      - @types/js-yaml
+      - "@types/node"
+      - "@types/js-yaml"
       - vitest
       - prettier
 
