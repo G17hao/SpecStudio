@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DEFAULT_CONFIDENCE_THRESHOLDS } from "./ir/confidenceModel";
+import { DraftStage, DRAFT_STAGE_ORDER } from "./ir/draftModel";
 import { loadCompilationSpec } from "./ir/loadCompilationSpec";
 import { loadIntentIrDocument } from "./ir/loadIntentIr";
 import { DeliveryRequest, OrchestrationRequest } from "./ir/model";
@@ -11,6 +12,14 @@ import { validateIntentIr } from "./ir/validateIntentIr";
 import { parseReadableDocument } from "./readable/parseReadable";
 import { buildInteractiveView, evaluateConfidence } from "./runtime/confidenceEvaluator";
 import { planGitDrivenDelivery } from "./runtime/delivery";
+import {
+  advanceStage,
+  analyzeSectionCoverage,
+  checkStageTransition,
+  createDraftSession,
+  generatePendingQuestions,
+  getAgentPromptStrategy,
+} from "./runtime/draftManager";
 import { generateIntentProject } from "./runtime/generator";
 import { orchestrateIntent } from "./runtime/orchestrator";
 import { buildProposalReportFromReadable, diffIntentIrDocuments, dumpIntentIrDocument, materializeReadableIntent, syncReadableIntent } from "./runtime/synchronizer";
@@ -57,6 +66,9 @@ function main(): void {
       return;
     case "evaluate":
       runEvaluate(args.slice(1));
+      return;
+    case "draft":
+      runDraft(args.slice(1));
       return;
     default:
       console.error(`Unsupported command: ${command}`);
@@ -319,6 +331,101 @@ function runEvaluate(args: string[]): void {
   }
 }
 
+function runDraft(args: string[]): void {
+  const subcommand = args[0];
+  if (!subcommand) {
+    console.error("Missing draft subcommand. Use: init, status, prompt, advance");
+    process.exitCode = 1;
+    return;
+  }
+
+  switch (subcommand) {
+    case "init":
+      runDraftInit(args.slice(1));
+      return;
+    case "status":
+      runDraftStatus(args.slice(1));
+      return;
+    case "prompt":
+      runDraftPrompt(args.slice(1));
+      return;
+    case "advance":
+      runDraftAdvance(args.slice(1));
+      return;
+    default:
+      console.error(`Unknown draft subcommand: ${subcommand}`);
+      process.exitCode = 1;
+  }
+}
+
+function runDraftInit(args: string[]): void {
+  const projectId = args[0] ?? "unnamed-project";
+  const session = createDraftSession(projectId);
+  process.stdout.write(`${JSON.stringify(session, null, 2)}\n`);
+}
+
+function runDraftStatus(args: string[]): void {
+  const targetPath = args.find((arg) => !arg.startsWith("--"));
+  const stageArg = readOption(args, "--stage") as DraftStage | undefined;
+
+  if (!targetPath) {
+    console.error("Missing YAML IR path.");
+    process.exitCode = 1;
+    return;
+  }
+
+  const document = loadIntentIrDocument(targetPath);
+  const plan = evaluateConfidence(document);
+  const stage = stageArg && DRAFT_STAGE_ORDER.includes(stageArg) ? stageArg : "draft";
+  const questions = generatePendingQuestions(document, plan, stage);
+  const sectionStatuses = analyzeSectionCoverage(document);
+
+  const result = {
+    stage,
+    sectionStatuses,
+    pendingQuestions: questions,
+    confidenceSummary: plan.summary,
+  };
+
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
+function runDraftPrompt(args: string[]): void {
+  const stageArg = readOption(args, "--stage") as DraftStage | undefined;
+  const targetPath = findPositionalArg(args);
+
+  const stage = stageArg && DRAFT_STAGE_ORDER.includes(stageArg) ? stageArg : "sketch";
+  const session = createDraftSession("prompt-query");
+  session.currentStage = stage;
+
+  const document = targetPath ? loadIntentIrDocument(targetPath) : undefined;
+  const strategy = getAgentPromptStrategy(stage, session, document);
+
+  process.stdout.write(`${JSON.stringify(strategy, null, 2)}\n`);
+}
+
+function runDraftAdvance(args: string[]): void {
+  const targetPath = args.find((arg) => !arg.startsWith("--"));
+  const stageArg = readOption(args, "--stage") as DraftStage | undefined;
+
+  if (!targetPath) {
+    console.error("Missing YAML IR path.");
+    process.exitCode = 1;
+    return;
+  }
+
+  const document = loadIntentIrDocument(targetPath);
+  const session = createDraftSession(document.meta.id);
+  session.currentStage = stageArg && DRAFT_STAGE_ORDER.includes(stageArg) ? stageArg : "sketch";
+
+  const check = checkStageTransition(session, document);
+  process.stdout.write(`${JSON.stringify(check, null, 2)}\n`);
+
+  if (!check.canAdvance) {
+    process.exitCode = 1;
+  }
+}
+
 function loadReadableDocument(targetPath: string) {
   const absolutePath = path.resolve(process.cwd(), targetPath);
   const markdown = readFileSync(absolutePath, "utf8");
@@ -332,6 +439,21 @@ function readOption(args: string[], optionName: string): string | undefined {
   }
 
   return args[index + 1];
+}
+
+function findPositionalArg(args: string[]): string | undefined {
+  const optionValues = new Set<number>();
+  for (let i = 0; i < args.length; i++) {
+    if (args[i].startsWith("--") && i + 1 < args.length && !args[i + 1].startsWith("--")) {
+      optionValues.add(i + 1);
+    }
+  }
+  for (let i = 0; i < args.length; i++) {
+    if (!args[i].startsWith("--") && !optionValues.has(i)) {
+      return args[i];
+    }
+  }
+  return undefined;
 }
 
 function printHelp(): void {
@@ -350,6 +472,10 @@ function printHelp(): void {
     "  intent sync <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk]",
     "  intent generate <yaml-path> <compilation-path> [--out-root <directory>]",
     "  intent evaluate <yaml-path> [--auto-threshold <0-1>] [--warn-threshold <0-1>] [--interactive]",
+    "  intent draft init [project-id]",
+    "  intent draft status <yaml-path> [--stage <sketch|outline|draft|review|final>]",
+    "  intent draft prompt [yaml-path] [--stage <sketch|outline|draft|review|final>]",
+    "  intent draft advance <yaml-path> [--stage <current-stage>]",
     "",
     "Examples:",
     "  npm run parse -- docs/examples/intent-ir-project-readable.sample.md",
@@ -365,6 +491,11 @@ function printHelp(): void {
     "  npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml --interactive",
+    "  npm run draft -- init my-project",
+    "  npm run draft -- status schemas/examples/intent-ir-project.sample.yaml --stage draft",
+    "  npm run draft -- prompt --stage sketch",
+    "  npm run draft -- prompt schemas/examples/intent-ir-project.sample.yaml --stage draft",
+    "  npm run draft -- advance schemas/examples/intent-ir-project.sample.yaml --stage outline",
   ];
 
   process.stdout.write(`${lines.join("\n")}\n`);
