@@ -2,6 +2,12 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { loadDecisionRecord } from "./artifacts/loadDecisionRecord";
+import { loadFeedbackReport } from "./artifacts/loadFeedbackReport";
+import { summarizeDecisionRecord } from "./artifacts/summarizeDecisionRecord";
+import { summarizeFeedbackReport } from "./artifacts/summarizeFeedbackReport";
+import { validateDecisionRecord } from "./artifacts/validateDecisionRecord";
+import { validateFeedbackReport } from "./artifacts/validateFeedbackReport";
 import { DEFAULT_CONFIDENCE_THRESHOLDS } from "./ir/confidenceModel";
 import { DraftStage, DRAFT_STAGE_ORDER } from "./ir/draftModel";
 import { loadCompilationSpec } from "./ir/loadCompilationSpec";
@@ -22,7 +28,12 @@ import {
 } from "./runtime/draftManager";
 import { generateIntentProject } from "./runtime/generator";
 import { orchestrateIntent } from "./runtime/orchestrator";
+import { evaluateSubmission, SubmissionMode } from "./runtime/submissionEvaluator";
 import { buildProposalReportFromReadable, diffIntentIrDocuments, dumpIntentIrDocument, materializeReadableIntent, syncReadableIntent } from "./runtime/synchronizer";
+import { buildWorkbenchView } from "./runtime/workbench";
+
+process.stdout.on("error", handleBrokenPipe);
+process.stderr.on("error", handleBrokenPipe);
 
 function main(): void {
   const args = process.argv.slice(2);
@@ -42,6 +53,18 @@ function main(): void {
       return;
     case "inspect-ir":
       runInspectIr(args.slice(1));
+      return;
+    case "validate-feedback":
+      runValidateFeedback(args.slice(1));
+      return;
+    case "inspect-feedback":
+      runInspectFeedback(args.slice(1));
+      return;
+    case "validate-decision":
+      runValidateDecision(args.slice(1));
+      return;
+    case "inspect-decision":
+      runInspectDecision(args.slice(1));
       return;
     case "orchestrate":
       runOrchestrate(args.slice(1));
@@ -67,8 +90,14 @@ function main(): void {
     case "evaluate":
       runEvaluate(args.slice(1));
       return;
+    case "evaluate-submission":
+      runEvaluateSubmission(args.slice(1));
+      return;
     case "draft":
       runDraft(args.slice(1));
+      return;
+    case "workbench":
+      runWorkbench(args.slice(1));
       return;
     default:
       console.error(`Unsupported command: ${command}`);
@@ -133,6 +162,68 @@ function runInspectIr(args: string[]): void {
 
   const document = loadIntentIrDocument(targetPath);
   const summary = summarizeIntentIr(document);
+  process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+}
+
+function runValidateFeedback(args: string[]): void {
+  const targetPath = args.find((arg) => !arg.startsWith("--"));
+  if (!targetPath) {
+    console.error("Missing feedback YAML path.");
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const document = loadFeedbackReport(targetPath);
+  const report = validateFeedbackReport(document);
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+function runInspectFeedback(args: string[]): void {
+  const targetPath = args.find((arg) => !arg.startsWith("--"));
+  if (!targetPath) {
+    console.error("Missing feedback YAML path.");
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const document = loadFeedbackReport(targetPath);
+  const summary = summarizeFeedbackReport(document);
+  process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+}
+
+function runValidateDecision(args: string[]): void {
+  const targetPath = args.find((arg) => !arg.startsWith("--"));
+  if (!targetPath) {
+    console.error("Missing decision YAML path.");
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const document = loadDecisionRecord(targetPath);
+  const report = validateDecisionRecord(document);
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+function runInspectDecision(args: string[]): void {
+  const targetPath = args.find((arg) => !arg.startsWith("--"));
+  if (!targetPath) {
+    console.error("Missing decision YAML path.");
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const document = loadDecisionRecord(targetPath);
+  const summary = summarizeDecisionRecord(document);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
 }
 
@@ -331,6 +422,46 @@ function runEvaluate(args: string[]): void {
   }
 }
 
+function runEvaluateSubmission(args: string[]): void {
+  const readablePath = args[0];
+  const structuredPath = args[1];
+  const stageArg = readOption(args, "--stage") as DraftStage | undefined;
+  const autoThreshold = readOption(args, "--auto-threshold");
+  const warnThreshold = readOption(args, "--warn-threshold");
+  const feedbackPath = readOption(args, "--feedback");
+  const decisionPath = readOption(args, "--decision");
+  const modeArg = readOption(args, "--mode") as SubmissionMode | undefined;
+
+  if (!readablePath || !structuredPath) {
+    console.error("Missing readable markdown path or YAML IR path.");
+    process.exitCode = 1;
+    return;
+  }
+
+  const thresholds = {
+    autoExecute: autoThreshold ? parseFloat(autoThreshold) : DEFAULT_CONFIDENCE_THRESHOLDS.autoExecute,
+    warnExecute: warnThreshold ? parseFloat(warnThreshold) : DEFAULT_CONFIDENCE_THRESHOLDS.warnExecute,
+  };
+  const stage = stageArg && DRAFT_STAGE_ORDER.includes(stageArg) ? stageArg : "draft";
+  const readable = loadReadableDocument(readablePath);
+  const current = loadIntentIrDocument(structuredPath);
+  const feedbackReport = feedbackPath ? loadFeedbackReport(feedbackPath) : undefined;
+  const decisionRecord = decisionPath ? loadDecisionRecord(decisionPath) : undefined;
+  const result = evaluateSubmission(readable, current, {
+    stage,
+    thresholds,
+    mode: modeArg,
+    feedbackReport,
+    decisionRecord,
+  });
+
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+
+  if (!result.summary.canSubmit) {
+    process.exitCode = 1;
+  }
+}
+
 function runDraft(args: string[]): void {
   const subcommand = args[0];
   if (!subcommand) {
@@ -426,6 +557,42 @@ function runDraftAdvance(args: string[]): void {
   }
 }
 
+function runWorkbench(args: string[]): void {
+  const readablePath = args[0];
+  const structuredPath = args[1];
+  const stageArg = readOption(args, "--stage") as DraftStage | undefined;
+  const autoThreshold = readOption(args, "--auto-threshold");
+  const warnThreshold = readOption(args, "--warn-threshold");
+  const feedbackPath = readOption(args, "--feedback");
+  const decisionPath = readOption(args, "--decision");
+
+  if (!readablePath || !structuredPath) {
+    console.error("Missing readable markdown path or YAML IR path.");
+    process.exitCode = 1;
+    return;
+  }
+
+  const thresholds = {
+    autoExecute: autoThreshold ? parseFloat(autoThreshold) : DEFAULT_CONFIDENCE_THRESHOLDS.autoExecute,
+    warnExecute: warnThreshold ? parseFloat(warnThreshold) : DEFAULT_CONFIDENCE_THRESHOLDS.warnExecute,
+  };
+  const stage = stageArg && DRAFT_STAGE_ORDER.includes(stageArg) ? stageArg : "draft";
+  const readable = loadReadableDocument(readablePath);
+  const current = loadIntentIrDocument(structuredPath);
+  const feedbackReport = feedbackPath ? loadFeedbackReport(feedbackPath) : undefined;
+  const decisionRecord = decisionPath ? loadDecisionRecord(decisionPath) : undefined;
+  const result = buildWorkbenchView(readable, current, {
+    stage,
+    thresholds,
+    readablePath: path.resolve(process.cwd(), readablePath),
+    structuredPath: path.resolve(process.cwd(), structuredPath),
+    feedbackReport,
+    decisionRecord,
+  });
+
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
 function loadReadableDocument(targetPath: string) {
   const absolutePath = path.resolve(process.cwd(), targetPath);
   const markdown = readFileSync(absolutePath, "utf8");
@@ -458,30 +625,41 @@ function findPositionalArg(args: string[]): string | undefined {
 
 function printHelp(): void {
   const lines = [
-    "Intent IR CLI prototype",
+    "SpecStudio CLI prototype",
+    "Primary command: specstudio (legacy alias: intent)",
     "",
     "Usage:",
-    "  intent parse <readable-markdown-path> [--out <json-path>]",
-    "  intent validate-ir <yaml-path>",
-    "  intent inspect-ir <yaml-path>",
-    "  intent orchestrate <yaml-path> [--stage <stage>] [--action <action>] [--high-risk]",
-    "  intent plan-delivery <yaml-path> [--intent-commit <ref>] [--code-target <ref>] [--doc <path>]",
-    "  intent propose <readable-markdown-path> <yaml-path>",
-    "  intent diff <readable-markdown-path> <yaml-path>",
-    "  intent materialize <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk] [--print-yaml]",
-    "  intent sync <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk]",
-    "  intent generate <yaml-path> <compilation-path> [--out-root <directory>]",
-    "  intent evaluate <yaml-path> [--auto-threshold <0-1>] [--warn-threshold <0-1>] [--interactive]",
-    "  intent draft init [project-id]",
-    "  intent draft status <yaml-path> [--stage <sketch|outline|draft|review|final>]",
-    "  intent draft prompt [yaml-path] [--stage <sketch|outline|draft|review|final>]",
-    "  intent draft advance <yaml-path> [--stage <current-stage>]",
+    "  specstudio parse <readable-markdown-path> [--out <json-path>]",
+    "  specstudio validate-ir <yaml-path>",
+    "  specstudio inspect-ir <yaml-path>",
+    "  specstudio validate-feedback <feedback-yaml-path>",
+    "  specstudio inspect-feedback <feedback-yaml-path>",
+    "  specstudio validate-decision <decision-yaml-path>",
+    "  specstudio inspect-decision <decision-yaml-path>",
+    "  specstudio orchestrate <yaml-path> [--stage <stage>] [--action <action>] [--high-risk]",
+    "  specstudio plan-delivery <yaml-path> [--intent-commit <ref>] [--code-target <ref>] [--doc <path>]",
+    "  specstudio propose <readable-markdown-path> <yaml-path>",
+    "  specstudio diff <readable-markdown-path> <yaml-path>",
+    "  specstudio materialize <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk] [--print-yaml]",
+    "  specstudio sync <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk]",
+    "  specstudio generate <yaml-path> <compilation-path> [--out-root <directory>]",
+    "  specstudio evaluate <yaml-path> [--auto-threshold <0-1>] [--warn-threshold <0-1>] [--interactive]",
+    "  specstudio evaluate-submission <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--mode <generate|review>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
+    "  specstudio workbench <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
+    "  specstudio draft init [project-id]",
+    "  specstudio draft status <yaml-path> [--stage <sketch|outline|draft|review|final>]",
+    "  specstudio draft prompt [yaml-path] [--stage <sketch|outline|draft|review|final>]",
+    "  specstudio draft advance <yaml-path> [--stage <current-stage>]",
     "",
     "Examples:",
     "  npm run parse -- docs/examples/intent-ir-project-readable.sample.md",
     "  npm run parse -- docs/examples/intent-ir-project-readable.sample.md --out build/parsed.json",
     "  npm run validate:ir -- schemas/examples/intent-ir-project.sample.yaml",
     "  npm run inspect:ir -- schemas/examples/intent-ir-project.sample.yaml",
+    "  npm run validate-feedback -- schemas/examples/specstudio-implementation-feedback.sample.yaml",
+    "  npm run inspect-feedback -- schemas/examples/specstudio-implementation-feedback.sample.yaml",
+    "  npm run validate-decision -- schemas/examples/specstudio-decision-record.sample.yaml",
+    "  npm run inspect-decision -- schemas/examples/specstudio-decision-record.sample.yaml",
     "  npm run orchestrate:ir -- schemas/examples/intent-ir-project.sample.yaml --stage sync --action readable-doc-updated",
     "  npm run plan:delivery -- schemas/examples/intent-ir-project.sample.yaml --intent-commit abc123 --code-target main",
     "  npm run propose -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml",
@@ -491,6 +669,8 @@ function printHelp(): void {
     "  npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml --interactive",
+    "  npm run evaluate:submission -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml",
+    "  npm run workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml",
     "  npm run draft -- init my-project",
     "  npm run draft -- status schemas/examples/intent-ir-project.sample.yaml --stage draft",
     "  npm run draft -- prompt --stage sketch",
@@ -499,6 +679,14 @@ function printHelp(): void {
   ];
 
   process.stdout.write(`${lines.join("\n")}\n`);
+}
+
+function handleBrokenPipe(error: NodeJS.ErrnoException): void {
+  if (error.code === "EPIPE") {
+    process.exit(0);
+  }
+
+  throw error;
 }
 
 main();

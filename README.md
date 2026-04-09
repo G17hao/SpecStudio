@@ -1,6 +1,10 @@
-﻿# Intent IR Notes
+﻿# SpecStudio
 
-这个仓库用于沉淀 Intent IR 的通用协议、扩展架构、LLM 协作工作流，以及后续可执行 schema 草案。
+SpecStudio 是一个需求编辑器：用户与 LLM 一起编辑需求、补齐约束，并将结果整理成可交付给后端实现的规格。
+
+当前仓库仍保留较多 Intent IR 文档和 CLI 原型，因为 Intent IR 依然是 SpecStudio 内部用于结构化、校验、同步需求状态的技术底座。
+
+## Intent IR Notes
 
 ## 目录
 
@@ -25,7 +29,13 @@
 - `docs/articles/ai-native-development-suite.md`: 关于 AI 原生开发套件的讨论文章
 - `docs/examples/intent-ir-readable.sample.md`: Intent IR 可读文档层示例
 - `docs/examples/intent-ir-project-readable.sample.md`: Intent IR 项目自身的可读文档层示例
+- `docs/examples/specstudio-implementation-feedback.sample.md`: SpecStudio 实现反馈报告示例
+- `docs/examples/specstudio-decision-record.sample.md`: SpecStudio 决策记录示例
 - `schemas/intent-ir-core.schema.yaml`: Intent IR Core 的 schema 初稿
+- `schemas/specstudio-implementation-feedback.schema.yaml`: 实现反馈报告的正式 JSON Schema
+- `schemas/specstudio-decision-record.schema.yaml`: 决策记录的正式 JSON Schema
+- `schemas/examples/specstudio-implementation-feedback.sample.yaml`: 实现反馈报告的结构化样例
+- `schemas/examples/specstudio-decision-record.sample.yaml`: 决策记录的结构化样例
 - `schemas/examples/intent-ir-core.minimal.yaml`: 面向新手的最小可用 Intent IR 示例
 - `schemas/examples/intent-ir-core.sample.yaml`: 与 schema 对应的示例实例
 - `schemas/examples/intent-ir-project.sample.yaml`: Intent IR 项目自身的结构清单层示例
@@ -33,12 +43,38 @@
 
 ## CLI 原型
 
-当前仓库已加入一个最小 TypeScript CLI 原型，现已覆盖两类能力：
+当前仓库已加入一个最小 TypeScript CLI 原型，现阶段主要用于验证 SpecStudio 背后的 Intent IR 能力，已覆盖以下能力：
 
 1. 可读 Markdown 文档解析为规范化 JSON
 2. YAML IR 的加载、校验、概要检查、编排与交付计划
 3. 可读文档层到结构清单层的提案、差异、materialize 与 sync
 4. 在 compile gate 通过后，将结构化 IR 生成到 `src/generated/` 下的受控代码产物
+5. 聚合出需求工作台后端视图，将待确认问题、结构化 diff、开放问题与决策入口汇总为单一 JSON
+6. 校验与摘要化实现反馈报告、决策记录，并将其接入工作台聚合视图
+7. 用正式 schema + 语义校验双层方式验证反馈报告和决策记录
+
+当前可直接运行的是 CLI 原型，不是 Web 前端或专用编辑器。
+
+## 首次运行
+
+前置条件：
+
+- Node.js >= 18
+- npm（随 Node 一起安装）
+
+推荐顺序：
+
+```bash
+npm install
+npm run smoke:first-run
+npm test
+```
+
+其中：
+
+- `npm run smoke:first-run` 用于确认解析链路和结构化校验链路可用
+- `npm test` 会先构建再运行测试，适合新环境直接验证仓库状态
+- `npm run workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml` 用于查看最小工作台聚合视图
 
 安装依赖：
 
@@ -68,6 +104,30 @@ npm run validate:ir -- schemas/examples/intent-ir-project.sample.yaml
 
 ```bash
 npm run inspect:ir -- schemas/examples/intent-ir-project.sample.yaml
+```
+
+校验实现反馈报告：
+
+```bash
+npm run validate-feedback -- schemas/examples/specstudio-implementation-feedback.sample.yaml
+```
+
+查看实现反馈报告摘要：
+
+```bash
+npm run inspect-feedback -- schemas/examples/specstudio-implementation-feedback.sample.yaml
+```
+
+校验决策记录：
+
+```bash
+npm run validate-decision -- schemas/examples/specstudio-decision-record.sample.yaml
+```
+
+查看决策记录摘要：
+
+```bash
+npm run inspect-decision -- schemas/examples/specstudio-decision-record.sample.yaml
 ```
 
 运行编排决策：
@@ -106,8 +166,94 @@ npm run materialize -- docs/examples/intent-ir-project-readable.sample.md schema
 npm run sync:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/synced.yaml
 ```
 
+输出最小工作台聚合视图：
+
+```bash
+npm run workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml
+```
+
+执行提交前评估：
+
+```bash
+npm run evaluate:submission -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml
+```
+
+如果要将 JSON 输出重定向给其他程序，优先使用：
+
+```bash
+node dist/cli.js workbench docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft > build/workbench.json
+```
+
+或：
+
+```bash
+npm run --silent workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft > build/workbench.json
+```
+
 执行受控代码生成：
 
 ```bash
 npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml
 ```
+
+## 产品实现文档
+
+- `docs/product/specstudio-requirements-editor-mvp.md`: 面向 SpecStudio 需求编辑器的 MVP 用户面、文档分层、状态流和 agent 分工
+
+## 当前最小工作台实现
+
+当前新增的 `workbench` 命令并不是完整 UI，而是为后续 VS Code 工作台或 Web 工作台准备的后端聚合层。它会把以下信息整合到一个输出对象中：
+
+1. 提交评估器输出，包括模式、状态、待评估编辑、澄清问题与可提交判断
+2. 草案阶段、区块覆盖度与待确认问题
+3. 可读文档相对结构层的 diff 与提案
+4. openIssues 形成的实现反馈收件箱
+5. 待确认决策与高风险变更入口
+6. 建议的下一步操作
+7. 可选接入外部实现反馈报告与决策记录 YAML
+
+## VS Code 侧边工作台
+
+仓库现在包含一个最小 VS Code 扩展入口，会把 `workbench` 聚合逻辑渲染到侧边栏 webview 中。
+
+当前形态：
+
+1. 读取工作区中的需求 Markdown、结构化 IR、反馈报告和决策记录
+2. 在侧边栏展示提交评估器、下一步、待确认问题、diff、反馈收件箱和决策面板
+3. 可以直接打开需求文档、结构规格、反馈报告和决策记录
+4. 可以切换草案阶段、导出待确认问题、打开 diff 预览并推进到下一阶段
+5. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
+
+开发运行方式：
+
+1. 在 VS Code 中打开该仓库
+2. 执行 `npm install`
+3. 按 `F5`，使用 `.vscode/launch.json` 启动 Extension Development Host
+4. 在新窗口中打开 SpecStudio 侧边栏
+
+配置项：
+
+1. `specstudio.workbench.readablePath`
+2. `specstudio.workbench.structuredPath`
+3. `specstudio.workbench.feedbackPath`
+4. `specstudio.workbench.decisionPath`
+5. `specstudio.workbench.stage`
+
+这仍然是最小工作台，不是完整编辑器，但已经把 CLI 聚合结果接到了真实的 VS Code 侧边面板形态上，并支持基础操作。
+
+## 当前状态
+
+当前仓库已经可以完成：
+
+1. 运行 CLI smoke test
+2. 运行完整测试
+3. 验证需求文档到结构化规格的最小闭环
+
+当前仓库还没有提供：
+
+1. 可直接使用的 Web 前端
+2. 专用需求编辑器界面
+3. 可写回文档的提交评估工作流
+4. 自动执行 Git 提交和后端可行性检查
+
+这些能力仍处于产品设计和 CLI 底座阶段。

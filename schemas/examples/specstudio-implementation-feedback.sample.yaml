@@ -1,0 +1,81 @@
+meta:
+  id: feedback.specstudio.sample-001
+  name: SpecStudio implementation feedback sample
+  status: active
+  source: backend-implementation-agent
+  linkedReadableDoc: docs/examples/intent-ir-project-readable.sample.md
+  linkedStructuredState: schemas/examples/intent-ir-project.sample.yaml
+summary: >-
+  Sample implementation feedback report for routing backend blocking information back into
+  the requirements workbench.
+implementationAttempt:
+  id: attempt.workbench-aggregation
+  status: blocked
+  goals:
+    - Build a minimal workbench aggregation surface.
+    - Keep implementation feedback as a structured artifact.
+  outcomes:
+    - CLI aggregation is available.
+    - A dedicated VS Code side panel is still pending.
+blockingItems:
+  - id: blocking.feedback-model-missing
+    title: Missing dedicated feedback artifact model
+    status: active
+    reason: >-
+      Backend feedback is currently split across openIssues and narrative documentation,
+      which makes downstream inbox and decision handling unstable.
+    impactScope:
+      - feedback-inbox
+      - submission-evaluator
+      - decision-panel
+    suggestedAlternatives:
+      - Start with a stable YAML report format and validate it in the CLI.
+      - Keep openIssues as a fallback carrier only.
+    linkedItems:
+      - object.submission-evaluator
+      - behavior.backend-blocking-feedback
+    suggestedRoute: route.requirements-workbench
+  - id: blocking.workbench-ui-missing
+    title: Missing dedicated workbench UI
+    status: active
+    reason: >-
+      The repository can aggregate state for a workbench, but users still do not have a native
+      UI surface for reviewing questions, diffs, and decisions.
+    impactScope:
+      - requirements-workbench
+      - decision-panel
+    suggestedAlternatives:
+      - Start with a VS Code side view.
+      - Reuse the CLI JSON output for future Web UI work.
+    linkedItems:
+      - object.intent-editing-workbench
+      - decision.review-as-workbench-capability
+    suggestedRoute: route.decision-panel
+evidence:
+  - id: evidence.workbench-cli-runs
+    title: Workbench CLI produces aggregated JSON
+    status: active
+    summary: Workbench output can be redirected and consumed by downstream tools.
+    command: node dist/cli.js workbench docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft
+    artifactPaths:
+      - build/workbench-sample.json
+  - id: evidence.cli-tests-pass
+    title: CLI tests pass
+    status: active
+    summary: The CLI remains the current runnable surface for SpecStudio.
+    command: npm test
+suggestedRoutes:
+  - id: route.requirements-workbench
+    title: Route back to requirements workbench
+    target: requirements-workbench
+    status: active
+    suggestedAction: Present blocking items in the workbench inbox and request user confirmation.
+    linkedItems:
+      - blocking.feedback-model-missing
+  - id: route.decision-panel
+    title: Route into decision panel
+    target: decision-panel
+    status: active
+    suggestedAction: Ask whether to prioritize a VS Code workbench before a standalone Web UI.
+    linkedItems:
+      - blocking.workbench-ui-missing

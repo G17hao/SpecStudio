@@ -1,0 +1,176 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: schema.specstudio-decision-record
+title: SpecStudio Decision Record
+type: object
+additionalProperties: false
+required:
+  - meta
+  - summary
+  - pendingDecisions
+  - confirmedDecisions
+  - confirmations
+properties:
+  meta:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - name
+      - status
+      - source
+    properties:
+      id:
+        type: string
+        minLength: 1
+      name:
+        type: string
+        minLength: 1
+      status:
+        type: string
+        enum:
+          - draft
+          - active
+          - archived
+      source:
+        type: string
+        minLength: 1
+      linkedReadableDoc:
+        type: string
+      linkedStructuredState:
+        type: string
+      createdAt:
+        type: string
+      updatedAt:
+        type: string
+  summary:
+    type: string
+    minLength: 1
+  pendingDecisions:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - status
+        - context
+        - options
+      properties:
+        id:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - draft
+            - active
+            - blocked
+        context:
+          type: string
+          minLength: 1
+        options:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - optionId
+              - label
+            properties:
+              optionId:
+                type: string
+                minLength: 1
+              label:
+                type: string
+                minLength: 1
+              description:
+                type: string
+              impactScope:
+                type: array
+                items:
+                  type: string
+              recommended:
+                type: boolean
+          minItems: 1
+        recommendedOptionId:
+          type: string
+        linkedItems:
+          type: array
+          items:
+            type: string
+  confirmedDecisions:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - status
+        - decision
+        - rationale
+      properties:
+        id:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - draft
+            - active
+            - archived
+        context:
+          type: string
+        decision:
+          type: string
+          minLength: 1
+        rationale:
+          type: string
+          minLength: 1
+        linkedItems:
+          type: array
+          items:
+            type: string
+  confirmations:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - status
+        - confirmedBy
+        - linkedDecisions
+      properties:
+        id:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - draft
+            - active
+            - archived
+        confirmedBy:
+          type: string
+          minLength: 1
+        confirmedAt:
+          type: string
+        linkedDecisions:
+          type: array
+          items:
+            type: string
+          minItems: 1
+        notes:
+          type: string

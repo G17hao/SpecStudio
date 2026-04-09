@@ -1,0 +1,78 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { loadDecisionRecord } from "../src/artifacts/loadDecisionRecord";
+import { loadFeedbackReport } from "../src/artifacts/loadFeedbackReport";
+import { loadIntentIrDocument } from "../src/ir/loadIntentIr";
+import { parseReadableDocument } from "../src/readable/parseReadable";
+import { buildWorkbenchView } from "../src/runtime/workbench";
+
+const currentFilePath = fileURLToPath(import.meta.url);
+const currentDirectoryPath = path.dirname(currentFilePath);
+const repoRoot = path.resolve(currentDirectoryPath, "..");
+const cliPath = path.join(repoRoot, "dist", "cli.js");
+const readablePath = path.join(repoRoot, "docs", "examples", "intent-ir-project-readable.sample.md");
+const structuredPath = path.join(repoRoot, "schemas", "examples", "intent-ir-project.sample.yaml");
+const feedbackPath = path.join(repoRoot, "schemas", "examples", "specstudio-implementation-feedback.sample.yaml");
+const decisionPath = path.join(repoRoot, "schemas", "examples", "specstudio-decision-record.sample.yaml");
+
+function runCli(args: string[]): string {
+  return execFileSync(process.execPath, [cliPath, ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+}
+
+describe("workbench aggregation", () => {
+  it("builds a unified workbench view from readable and structured state", () => {
+    const readable = parseReadableDocument(readFileSync(readablePath, "utf8"), readablePath);
+    const current = loadIntentIrDocument(structuredPath);
+    const feedbackReport = loadFeedbackReport(feedbackPath);
+    const decisionRecord = loadDecisionRecord(decisionPath);
+    const view = buildWorkbenchView(readable, current, {
+      stage: "draft",
+      readablePath,
+      structuredPath,
+      feedbackReport,
+      decisionRecord,
+    });
+
+    expect(view.metadata.stage).toBe("draft");
+    expect(view.readable.sectionCount).toBeGreaterThan(0);
+  expect(view.panels.submissionEvaluator.mode).toBe("review");
+  expect(view.panels.submissionEvaluator.evaluationStatus).toBe("blocked");
+    expect(view.panels.requirementWorkbench.sectionStatuses.length).toBe(9);
+    expect(Array.isArray(view.panels.requirementWorkbench.pendingQuestions)).toBe(true);
+    expect(view.panels.structuredDiffPreview.summary).toBeDefined();
+    expect(Array.isArray(view.panels.decisionPanel.pendingEntries)).toBe(true);
+    expect(view.panels.feedbackInbox.feedbackReport?.blockingItems.length).toBeGreaterThan(0);
+    expect(view.panels.decisionPanel.decisionRecord?.pendingDecisions.length).toBeGreaterThan(0);
+    expect(Array.isArray(view.nextActions)).toBe(true);
+  });
+
+  it("CLI workbench command returns aggregated JSON", () => {
+    const output = JSON.parse(
+      runCli([
+        "workbench",
+        readablePath,
+        structuredPath,
+        "--stage",
+        "draft",
+        "--feedback",
+        feedbackPath,
+        "--decision",
+        decisionPath,
+      ]),
+    );
+
+    expect(output.metadata.intentId).toBeTruthy();
+    expect(output.panels.submissionEvaluator.evaluationStatus).toBeTruthy();
+    expect(output.panels.requirementWorkbench.stage).toBe("draft");
+    expect(typeof output.panels.structuredDiffPreview.summary.updated).toBe("number");
+    expect(Array.isArray(output.panels.feedbackInbox.allOpenIssues)).toBe(true);
+    expect(Array.isArray(output.panels.feedbackInbox.feedbackReport.blockingItems)).toBe(true);
+    expect(Array.isArray(output.nextActions)).toBe(true);
+  });
+});

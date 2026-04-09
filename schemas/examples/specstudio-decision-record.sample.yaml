@@ -1,0 +1,77 @@
+meta:
+  id: decision-record.specstudio.sample-001
+  name: SpecStudio decision record sample
+  status: active
+  source: product-manager-llm
+  linkedReadableDoc: docs/examples/intent-ir-project-readable.sample.md
+  linkedStructuredState: schemas/examples/intent-ir-project.sample.yaml
+summary: >-
+  Sample decision record showing how implementation feedback is turned into user-facing
+  options and confirmed decisions.
+pendingDecisions:
+  - id: decision.workbench-surface-priority
+    title: Prioritize a VS Code workbench before a standalone Web UI
+    status: draft
+    context: >-
+      The current repository already has a CLI and a workbench aggregation layer, but it does not
+      yet have a user-facing workbench UI.
+    options:
+      - optionId: option.vscode-workbench-first
+        label: Build a VS Code workbench first
+        description: Reuse the current Markdown workflow and surface the aggregated JSON in a side panel.
+        impactScope:
+          - requirements-workbench
+          - submission-evaluator
+        recommended: true
+      - optionId: option.web-editor-first
+        label: Build a standalone Web editor first
+        description: Skip the VS Code step and go directly to a productized browser UI.
+        impactScope:
+          - dedicated-web-frontend
+          - design-system
+    recommendedOptionId: option.vscode-workbench-first
+    linkedItems:
+      - object.intent-editing-workbench
+      - decision.adopt-existing-markdown-editor-first
+  - id: decision.feedback-report-as-first-class-artifact
+    title: Promote implementation feedback to a first-class artifact
+    status: draft
+    context: >-
+      A stable feedback artifact would make the feedback inbox, decision panel, and submission evaluator
+      share the same object model instead of relying on openIssues plus narrative notes.
+    options:
+      - optionId: option.feedback-artifact
+        label: Add a dedicated feedback report artifact
+        description: Keep implementation feedback in a dedicated YAML document with CLI validation.
+        impactScope:
+          - feedback-inbox
+          - decision-panel
+        recommended: true
+      - optionId: option.open-issues-only
+        label: Keep using openIssues only
+        description: Do not add a dedicated artifact and rely on the IR alone.
+        impactScope:
+          - ir-open-issues
+    recommendedOptionId: option.feedback-artifact
+    linkedItems:
+      - object.submission-evaluator
+      - behavior.backend-blocking-feedback
+confirmedDecisions:
+  - id: decision.cli-first-runnable-surface
+    title: Keep CLI as the current runnable surface
+    status: active
+    context: The repository is currently runnable as a CLI prototype and not yet as a complete frontend product.
+    decision: Keep the CLI as the first runnable surface while preparing stable workbench outputs for future UI surfaces.
+    rationale: This minimizes moving parts while still enabling real workflow validation.
+    linkedItems:
+      - decision.protocol-before-editor
+confirmations:
+  - id: confirmation.user-prioritizes-workbench-and-artifacts
+    title: User wants both workbench and artifact model work advanced in parallel
+    status: active
+    confirmedBy: user
+    confirmedAt: 2026-04-09T00:00:00.000Z
+    linkedDecisions:
+      - decision.workbench-surface-priority
+      - decision.feedback-report-as-first-class-artifact
+    notes: Keep the first runnable surface in CLI and VS Code before considering a standalone Web UI.

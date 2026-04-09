@@ -1,0 +1,351 @@
+import {
+  ConfidenceThresholds,
+  DEFAULT_CONFIDENCE_THRESHOLDS,
+  ExecutionPlan,
+  InteractiveExecutionView,
+} from "../ir/confidenceModel";
+import {
+  DecisionRecordDocument,
+  FeedbackBlockingItem,
+  FeedbackEvidenceItem,
+  FeedbackRoute,
+  ImplementationFeedbackReport,
+  PendingDecisionRecord,
+} from "../artifacts/model";
+import { DraftStage, DRAFT_STAGE_ORDER, PendingQuestion, SectionStatus, StageTransitionCheck } from "../ir/draftModel";
+import { Decision, DiffRiskLevel, IntentIrDocument, IntentIrItemDiff, IntentIrProposal, OpenIssue, UnsupportedReadableBlock } from "../ir/model";
+import { ReadableDocument } from "../types";
+import { buildInteractiveView, evaluateConfidence } from "./confidenceEvaluator";
+import { analyzeSectionCoverage, checkStageTransition, createDraftSession, generatePendingQuestions } from "./draftManager";
+import { evaluateSubmission, SubmissionEvaluation } from "./submissionEvaluator";
+import { buildProposalReportFromReadable } from "./synchronizer";
+
+export interface WorkbenchMetadata {
+  readablePath?: string;
+  structuredPath?: string;
+  readableTitle: string;
+  intentId: string;
+  stage: DraftStage;
+  generatedAt: string;
+}
+
+export interface ReadableWorkbenchSummary {
+  title: string;
+  sectionCount: number;
+  itemCount: number;
+}
+
+export interface RequirementWorkbenchPanel {
+  stage: DraftStage;
+  sectionStatuses: SectionStatus[];
+  pendingQuestions: PendingQuestion[];
+  confidenceSummary: ExecutionPlan["summary"];
+  executionView: InteractiveExecutionView;
+  transitionCheck: StageTransitionCheck;
+}
+
+export interface StructuredDiffPreviewPanel {
+  summary: {
+    created: number;
+    updated: number;
+    deleted: number;
+    highRisk: number;
+    confirmationRequired: number;
+  };
+  items: IntentIrItemDiff[];
+  proposals: IntentIrProposal[];
+  unsupportedReadableBlocks: UnsupportedReadableBlock[];
+}
+
+export interface FeedbackInboxPanel {
+  totalOpenIssues: number;
+  blockingOpenIssues: OpenIssue[];
+  allOpenIssues: OpenIssue[];
+  feedbackReport?: {
+    reportId: string;
+    summary: string;
+    blockingItems: FeedbackBlockingItem[];
+    evidence: FeedbackEvidenceItem[];
+    suggestedRoutes: FeedbackRoute[];
+  };
+}
+
+export interface PendingDecisionEntry {
+  entryId: string;
+  source: "diff-proposal" | "decision-item" | "blocking-open-issue" | "feedback-report-item" | "decision-record-item";
+  title: string;
+  summary: string;
+  risk: DiffRiskLevel;
+  linkedItemId?: string;
+}
+
+export interface DecisionPanel {
+  pendingEntries: PendingDecisionEntry[];
+  unresolvedDecisions: Decision[];
+  decisionRecord?: {
+    recordId: string;
+    summary: string;
+    pendingDecisions: PendingDecisionRecord[];
+    confirmedDecisionCount: number;
+    confirmationCount: number;
+  };
+}
+
+export type SubmissionEvaluatorPanel = SubmissionEvaluation;
+
+export interface WorkbenchView {
+  metadata: WorkbenchMetadata;
+  readable: ReadableWorkbenchSummary;
+  panels: {
+    submissionEvaluator: SubmissionEvaluatorPanel;
+    requirementWorkbench: RequirementWorkbenchPanel;
+    structuredDiffPreview: StructuredDiffPreviewPanel;
+    feedbackInbox: FeedbackInboxPanel;
+    decisionPanel: DecisionPanel;
+  };
+  nextActions: string[];
+}
+
+export function buildWorkbenchView(
+  readable: ReadableDocument,
+  current?: IntentIrDocument,
+  options?: {
+    stage?: DraftStage;
+    thresholds?: ConfidenceThresholds;
+    readablePath?: string;
+    structuredPath?: string;
+    feedbackReport?: ImplementationFeedbackReport;
+    decisionRecord?: DecisionRecordDocument;
+  },
+): WorkbenchView {
+  const stage = normalizeStage(options?.stage);
+  const thresholds = options?.thresholds ?? DEFAULT_CONFIDENCE_THRESHOLDS;
+  const proposalReport = buildProposalReportFromReadable(readable, current);
+  const workingDocument = proposalReport.proposedDocument;
+  const plan = evaluateConfidence(workingDocument, thresholds);
+  const executionView = buildInteractiveView(plan);
+  const sectionStatuses = analyzeSectionCoverage(workingDocument);
+  const session = createDraftSession(workingDocument.meta.id || readable.title);
+  session.currentStage = stage;
+  session.sectionStatuses = sectionStatuses;
+
+  const pendingQuestions = generatePendingQuestions(workingDocument, plan, stage);
+  session.pendingQuestions = pendingQuestions;
+  const transitionCheck = checkStageTransition(session, workingDocument);
+  const blockingOpenIssues = workingDocument.openIssues.filter(
+    (item) => item.blocking === true && item.status !== "resolved",
+  );
+  const unresolvedDecisions = workingDocument.decisions.filter(
+    (item) => item.status === "draft" || item.confirmation === "unconfirmed",
+  );
+  const pendingEntries = buildPendingEntries(
+    proposalReport.proposals,
+    unresolvedDecisions,
+    blockingOpenIssues,
+    options?.feedbackReport,
+    options?.decisionRecord,
+  );
+  const submissionEvaluator = evaluateSubmission(readable, current, {
+    stage,
+    thresholds,
+    feedbackReport: options?.feedbackReport,
+    decisionRecord: options?.decisionRecord,
+    proposalReport,
+    confidencePlan: plan,
+    pendingQuestions,
+  });
+
+  return {
+    metadata: {
+      readablePath: options?.readablePath,
+      structuredPath: options?.structuredPath,
+      readableTitle: readable.title,
+      intentId: workingDocument.meta.id,
+      stage,
+      generatedAt: new Date().toISOString(),
+    },
+    readable: {
+      title: readable.title,
+      sectionCount: readable.sections.length,
+      itemCount: countReadableItems(readable),
+    },
+    panels: {
+      submissionEvaluator,
+      requirementWorkbench: {
+        stage,
+        sectionStatuses,
+        pendingQuestions,
+        confidenceSummary: plan.summary,
+        executionView,
+        transitionCheck,
+      },
+      structuredDiffPreview: {
+        summary: proposalReport.diffReport.summary,
+        items: proposalReport.diffReport.items,
+        proposals: proposalReport.proposals,
+        unsupportedReadableBlocks: proposalReport.unsupportedReadableBlocks,
+      },
+      feedbackInbox: {
+        totalOpenIssues: workingDocument.openIssues.length,
+        blockingOpenIssues,
+        allOpenIssues: workingDocument.openIssues,
+        feedbackReport: options?.feedbackReport
+          ? {
+              reportId: options.feedbackReport.meta.id,
+              summary: options.feedbackReport.summary,
+              blockingItems: options.feedbackReport.blockingItems,
+              evidence: options.feedbackReport.evidence,
+              suggestedRoutes: options.feedbackReport.suggestedRoutes,
+            }
+          : undefined,
+      },
+      decisionPanel: {
+        pendingEntries,
+        unresolvedDecisions,
+        decisionRecord: options?.decisionRecord
+          ? {
+              recordId: options.decisionRecord.meta.id,
+              summary: options.decisionRecord.summary,
+              pendingDecisions: options.decisionRecord.pendingDecisions,
+              confirmedDecisionCount: options.decisionRecord.confirmedDecisions.length,
+              confirmationCount: options.decisionRecord.confirmations.length,
+            }
+          : undefined,
+      },
+    },
+    nextActions: mergeActions(
+      submissionEvaluator.suggestedNextSteps,
+      buildNextActions({
+        pendingQuestions,
+        confirmationRequiredCount: proposalReport.diffReport.summary.confirmationRequired,
+        unsupportedReadableBlocks: proposalReport.unsupportedReadableBlocks,
+        blockingOpenIssueCount: blockingOpenIssues.length,
+        feedbackBlockingItemCount: options?.feedbackReport?.blockingItems.length ?? 0,
+        pendingDecisionRecordCount: options?.decisionRecord?.pendingDecisions.length ?? 0,
+        transitionCheck,
+      }),
+    ),
+  };
+}
+
+function normalizeStage(stage?: DraftStage): DraftStage {
+  return stage && DRAFT_STAGE_ORDER.includes(stage) ? stage : "draft";
+}
+
+function countReadableItems(readable: ReadableDocument): number {
+  return readable.sections.reduce((count, section) => count + section.items.length, 0);
+}
+
+function buildPendingEntries(
+  proposals: IntentIrProposal[],
+  unresolvedDecisions: Decision[],
+  blockingOpenIssues: OpenIssue[],
+  feedbackReport?: ImplementationFeedbackReport,
+  decisionRecord?: DecisionRecordDocument,
+): PendingDecisionEntry[] {
+  return [
+    ...proposals.map((proposal) => ({
+      entryId: proposal.proposalId,
+      source: "diff-proposal" as const,
+      title: `${proposal.section}.${proposal.itemId}`,
+      summary: proposal.rationale,
+      risk: proposal.risk,
+      linkedItemId: proposal.itemId,
+    })),
+    ...unresolvedDecisions.map((item) => ({
+      entryId: item.id,
+      source: "decision-item" as const,
+      title: item.title ?? item.id,
+      summary: item.decision ?? item.description ?? "待确认决策",
+      risk: "medium" as DiffRiskLevel,
+      linkedItemId: item.id,
+    })),
+    ...blockingOpenIssues.map((item) => ({
+      entryId: item.id,
+      source: "blocking-open-issue" as const,
+      title: item.title ?? item.id,
+      summary: item.recommendation?.join("；") ?? item.description ?? "存在阻塞问题，等待决策",
+      risk: "high" as DiffRiskLevel,
+      linkedItemId: item.id,
+    })),
+    ...(feedbackReport?.blockingItems ?? []).map((item) => ({
+      entryId: item.id,
+      source: "feedback-report-item" as const,
+      title: item.title,
+      summary: item.reason,
+      risk: "high" as DiffRiskLevel,
+      linkedItemId: item.id,
+    })),
+    ...(decisionRecord?.pendingDecisions ?? []).map((item) => ({
+      entryId: item.id,
+      source: "decision-record-item" as const,
+      title: item.title,
+      summary: item.context,
+      risk: "medium" as DiffRiskLevel,
+      linkedItemId: item.id,
+    })),
+  ];
+}
+
+function buildNextActions(input: {
+  pendingQuestions: PendingQuestion[];
+  confirmationRequiredCount: number;
+  unsupportedReadableBlocks: UnsupportedReadableBlock[];
+  blockingOpenIssueCount: number;
+  feedbackBlockingItemCount: number;
+  pendingDecisionRecordCount: number;
+  transitionCheck: StageTransitionCheck;
+}): string[] {
+  const actions: string[] = [];
+  const blockingQuestionCount = input.pendingQuestions.filter((question) => question.priority === "blocking").length;
+
+  if (blockingQuestionCount > 0) {
+    actions.push(`先回答 ${blockingQuestionCount} 个阻塞性问题，再继续推进当前草案阶段。`);
+  }
+
+  if (input.confirmationRequiredCount > 0) {
+    actions.push(`审查 ${input.confirmationRequiredCount} 项需要确认的结构化变更。`);
+  }
+
+  if (input.unsupportedReadableBlocks.length > 0) {
+    actions.push(`处理 ${input.unsupportedReadableBlocks.length} 个尚未映射到结构层的可读块。`);
+  }
+
+  if (input.blockingOpenIssueCount > 0) {
+    actions.push(`查看反馈收件箱中的 ${input.blockingOpenIssueCount} 个阻塞项，并决定是改需求还是改实现策略。`);
+  }
+
+  if (input.feedbackBlockingItemCount > 0) {
+    actions.push(`处理反馈报告中的 ${input.feedbackBlockingItemCount} 个后端阻塞项。`);
+  }
+
+  if (input.pendingDecisionRecordCount > 0) {
+    actions.push(`在决策面板中审查 ${input.pendingDecisionRecordCount} 个待决策事项。`);
+  }
+
+  if (input.transitionCheck.canAdvance && input.transitionCheck.nextStage) {
+    actions.push(`当前内容已满足推进条件，可以从 ${input.transitionCheck.currentStage} 进入 ${input.transitionCheck.nextStage}。`);
+  } else {
+    actions.push(...input.transitionCheck.recommendations);
+  }
+
+  if (actions.length === 0) {
+    actions.push("当前没有阻塞项，可以继续编辑、提交审查或进入下一阶段。");
+  }
+
+  return actions;
+}
+
+function mergeActions(...actionGroups: string[][]): string[] {
+  const merged = new Set<string>();
+
+  for (const group of actionGroups) {
+    for (const action of group) {
+      if (action.trim().length > 0) {
+        merged.add(action);
+      }
+    }
+  }
+
+  return Array.from(merged);
+}

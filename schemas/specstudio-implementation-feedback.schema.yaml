@@ -1,0 +1,188 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: schema.specstudio-implementation-feedback
+title: SpecStudio Implementation Feedback Report
+type: object
+additionalProperties: false
+required:
+  - meta
+  - summary
+  - implementationAttempt
+  - blockingItems
+  - evidence
+  - suggestedRoutes
+properties:
+  meta:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - name
+      - status
+      - source
+    properties:
+      id:
+        type: string
+        minLength: 1
+      name:
+        type: string
+        minLength: 1
+      status:
+        type: string
+        enum:
+          - draft
+          - active
+          - blocked
+          - resolved
+          - archived
+      source:
+        type: string
+        minLength: 1
+      linkedReadableDoc:
+        type: string
+      linkedStructuredState:
+        type: string
+      createdAt:
+        type: string
+      updatedAt:
+        type: string
+  summary:
+    type: string
+    minLength: 1
+  implementationAttempt:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - status
+      - goals
+      - outcomes
+    properties:
+      id:
+        type: string
+        minLength: 1
+      status:
+        type: string
+        enum:
+          - draft
+          - active
+          - blocked
+          - resolved
+      goals:
+        type: array
+        items:
+          type: string
+        minItems: 1
+      outcomes:
+        type: array
+        items:
+          type: string
+        minItems: 1
+  blockingItems:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - status
+        - reason
+        - impactScope
+      properties:
+        id:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - draft
+            - active
+            - blocked
+            - resolved
+        reason:
+          type: string
+          minLength: 1
+        impactScope:
+          type: array
+          items:
+            type: string
+          minItems: 1
+        suggestedAlternatives:
+          type: array
+          items:
+            type: string
+        linkedItems:
+          type: array
+          items:
+            type: string
+        suggestedRoute:
+          type: string
+  evidence:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - status
+        - summary
+      properties:
+        id:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - draft
+            - active
+            - archived
+        summary:
+          type: string
+          minLength: 1
+        command:
+          type: string
+        artifactPaths:
+          type: array
+          items:
+            type: string
+  suggestedRoutes:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - target
+        - status
+        - suggestedAction
+      properties:
+        id:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        target:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - draft
+            - active
+            - archived
+        suggestedAction:
+          type: string
+          minLength: 1
+        linkedItems:
+          type: array
+          items:
+            type: string

@@ -1,16 +1,93 @@
 {
-  "name": "intent-ir",
+  "name": "specstudio",
   "version": "0.1.0",
   "private": true,
-  "description": "Minimal CLI prototype for Intent IR readable document parsing.",
+  "publisher": "local",
+  "displayName": "SpecStudio",
+  "description": "AI requirements editor for co-editing specs with LLMs and handing them off to implementation.",
+  "main": "./dist/extension.js",
   "bin": {
+    "specstudio": "dist/cli.js",
     "intent": "dist/cli.js"
+  },
+  "categories": [
+    "Other"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "specstudio.workbench.refresh",
+        "title": "SpecStudio: Refresh Workbench"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "specstudio",
+          "title": "SpecStudio",
+          "icon": "media/specstudio-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "specstudio": [
+        {
+          "id": "specstudio.workbenchView",
+          "name": "Requirements Workbench",
+          "type": "webview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "SpecStudio",
+      "properties": {
+        "specstudio.workbench.readablePath": {
+          "type": "string",
+          "default": "docs/examples/intent-ir-project-readable.sample.md",
+          "description": "Relative path to the readable requirements markdown document."
+        },
+        "specstudio.workbench.structuredPath": {
+          "type": "string",
+          "default": "schemas/examples/intent-ir-project.sample.yaml",
+          "description": "Relative path to the structured Intent IR YAML document."
+        },
+        "specstudio.workbench.feedbackPath": {
+          "type": "string",
+          "default": "schemas/examples/specstudio-implementation-feedback.sample.yaml",
+          "description": "Relative path to the implementation feedback YAML document."
+        },
+        "specstudio.workbench.decisionPath": {
+          "type": "string",
+          "default": "schemas/examples/specstudio-decision-record.sample.yaml",
+          "description": "Relative path to the decision record YAML document."
+        },
+        "specstudio.workbench.stage": {
+          "type": "string",
+          "default": "draft",
+          "enum": [
+            "sketch",
+            "outline",
+            "draft",
+            "review",
+            "final"
+          ],
+          "description": "Draft stage used to render the workbench aggregation view."
+        }
+      }
+    }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run",
+    "test": "npm run build --silent && vitest run",
+    "smoke:first-run": "npm run parse:project && npm run validate:ir -- schemas/examples/intent-ir-project.sample.yaml",
+    "workbench": "npm run build --silent && node dist/cli.js workbench",
+    "validate-feedback": "npm run build --silent && node dist/cli.js validate-feedback",
+    "inspect-feedback": "npm run build --silent && node dist/cli.js inspect-feedback",
+    "validate-decision": "npm run build --silent && node dist/cli.js validate-decision",
+    "inspect-decision": "npm run build --silent && node dist/cli.js inspect-decision",
     "generate:code": "npm run build --silent && node dist/cli.js generate",
     "evaluate:ir": "npm run build --silent && node dist/cli.js evaluate",
+    "evaluate:submission": "npm run build --silent && node dist/cli.js evaluate-submission",
     "draft": "npm run build --silent && node dist/cli.js draft",
     "parse": "npm run build --silent && node dist/cli.js parse",
     "parse:project": "npm run build --silent && node dist/cli.js parse docs/examples/intent-ir-project-readable.sample.md",
@@ -24,11 +101,14 @@
     "sync:intent": "npm run build --silent && node dist/cli.js sync"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=18",
+    "vscode": "^1.100.0"
   },
   "devDependencies": {
+    "ajv": "^8.17.1",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^24.5.2",
+    "@types/vscode": "^1.100.0",
     "js-yaml": "^4.1.0",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
