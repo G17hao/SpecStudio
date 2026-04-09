@@ -1,6 +1,7 @@
 ﻿import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { dump } from "js-yaml";
+import { parseReadableDocument } from "../readable/parseReadable";
 import { ContentBlock, KeyValueEntry, ReadableDocument, ReadableItem, ReadableSection } from "../types";
 import {
   Acceptance,
@@ -82,12 +83,16 @@ const META_STATUS_MAP: Record<string, string> = {
   草稿: "draft",
   生效中: "active",
   已归档: "archived",
+  已阻塞: "blocked",
+  已解决: "resolved",
 };
 
 const STATUS_MAP: Record<string, string> = {
   草稿: "draft",
   生效中: "active",
   已归档: "archived",
+  已阻塞: "blocked",
+  已解决: "resolved",
 };
 
 const ORIGIN_MAP: Record<string, string> = {
@@ -177,6 +182,24 @@ export function syncReadableIntent(
     status,
     proposalReport,
     materializeResult,
+  };
+}
+
+export function exportReadableIntent(
+  document: IntentIrDocument,
+  options?: { outputPath?: string; title?: string },
+): { markdown: string; outputPath?: string; readable: ReadableDocument } {
+  const markdown = renderReadableIntentDocument(document, options?.title);
+
+  if (options?.outputPath) {
+    const absoluteOutputPath = path.resolve(process.cwd(), options.outputPath);
+    writeFileSync(absoluteOutputPath, `${markdown}\n`, "utf8");
+  }
+
+  return {
+    markdown,
+    outputPath: options?.outputPath ? path.resolve(process.cwd(), options.outputPath) : undefined,
+    readable: parseReadableDocument(markdown, options?.outputPath),
   };
 }
 
@@ -333,7 +356,7 @@ function mapGoals(section: ReadableSection | undefined, current: Goal[]): Goal[]
   }
 
   return section.items.map((item) => {
-    const base = current.find((entry) => entry.id === readRequiredId(item)) as Goal | undefined;
+    const base = findMatchingCurrentItem(current, item) as Goal | undefined;
     return mergeWithBase<Goal>(base, {
       ...mapCommonItem(item, "goal"),
       title: item.title,
@@ -356,7 +379,7 @@ function mapDomainObjects(
   const unsupportedReadableBlocks: UnsupportedReadableBlock[] = [];
   const mappedItems = section.items.map((item) => {
     const id = readRequiredId(item);
-    const base = current.find((entry) => entry.id === id);
+    const base = findMatchingCurrentItem(current, item);
     const domainObject = mergeWithBase<DomainObject>(base, {
       ...mapCommonItem(item, "domain-object"),
       id,
@@ -398,7 +421,7 @@ function mapInvariants(section: ReadableSection | undefined, current: Invariant[
   }
 
   return section.items.map((item) => {
-    const base = current.find((entry) => entry.id === readRequiredId(item));
+    const base = findMatchingCurrentItem(current, item);
     return mergeWithBase<Invariant>(base, {
       ...mapCommonItem(item, "invariant"),
       title: item.title,
@@ -414,7 +437,7 @@ function mapBehaviors(section: ReadableSection | undefined, current: Behavior[])
   }
 
   return section.items.map((item) => {
-    const base = current.find((entry) => entry.id === readRequiredId(item));
+    const base = findMatchingCurrentItem(current, item);
     return mergeWithBase<Behavior>(base, {
       ...mapCommonItem(item, "behavior"),
       title: item.title,
@@ -432,7 +455,7 @@ function mapConstraints(section: ReadableSection | undefined, current: Constrain
   }
 
   return section.items.map((item) => {
-    const base = current.find((entry) => entry.id === readRequiredId(item));
+    const base = findMatchingCurrentItem(current, item);
     return mergeWithBase<Constraint>(base, {
       ...mapCommonItem(item, "scope-constraint"),
       description: readPrimaryDescription(item) ?? base?.description,
@@ -456,7 +479,7 @@ function mapInterfaces(
 
   const items = section.items.map((item) => {
     const id = readRequiredId(item);
-    const base = current.find((entry) => entry.id === id);
+    const base = findMatchingCurrentItem(current, item);
     const interfaceDefinition = mergeWithBase<InterfaceDefinition>(base, {
       ...mapCommonItem(item, "interface"),
       id,
@@ -487,7 +510,7 @@ function mapAcceptance(section: ReadableSection | undefined, current: Acceptance
   }
 
   return section.items.map((item) => {
-    const base = current.find((entry) => entry.id === readRequiredId(item));
+    const base = findMatchingCurrentItem(current, item);
     return mergeWithBase<Acceptance>(base, {
       ...mapCommonItem(item, "acceptance"),
       title: item.title,
@@ -504,7 +527,7 @@ function mapDecisions(section: ReadableSection | undefined, current: Decision[])
   }
 
   return section.items.map((item) => {
-    const base = current.find((entry) => entry.id === readRequiredId(item));
+    const base = findMatchingCurrentItem(current, item);
     return mergeWithBase<Decision>(base, {
       ...mapCommonItem(item, "decision"),
       title: item.title,
@@ -521,7 +544,7 @@ function mapOpenIssues(section: ReadableSection | undefined, current: OpenIssue[
   }
 
   return section.items.map((item) => {
-    const base = current.find((entry) => entry.id === readRequiredId(item));
+    const base = findMatchingCurrentItem(current, item);
     return mergeWithBase<OpenIssue>(base, {
       ...mapCommonItem(item, "open-issue"),
       title: item.title,
@@ -647,15 +670,17 @@ function parseNamedEntries(item: ReadableItem, label: string, current?: Interfac
     for (const entry of block.items) {
       const descriptionBlock = item.blocks[blockIndex + 1];
       const description = descriptionBlock?.kind === "text" && descriptionBlock.label === "说明" ? descriptionBlock.text : undefined;
-      const match = entry.match(/^([^:：]+)[:：]\s*(.+)$/);
+      const match = entry.match(/^([^:：]+)[:：]\s*([^|｜，,]+?)(?:\s*[|｜]\s*(.+)|[，,]\s*(.+))?$/);
       if (!match) {
         continue;
       }
 
+      const inlineDescription = match[3]?.trim() || match[4]?.trim();
+
       results.push({
         name: match[1].trim(),
         type: match[2].trim(),
-        description,
+        description: inlineDescription ?? description,
       });
     }
   }
@@ -685,7 +710,18 @@ function readMetadata(item: ReadableItem, label: string): string | undefined {
 }
 
 function readRequiredId(item: ReadableItem): string {
-  return readMetadata(item, "标识") ?? item.title;
+  return item.identity.explicitId ?? readMetadata(item, "标识") ?? `auto.${item.identity.stableFingerprint}`;
+}
+
+function findMatchingCurrentItem<T extends { id: string; title?: string; name?: string }>(current: T[], item: ReadableItem): T | undefined {
+  const explicitId = item.identity.explicitId ?? readMetadata(item, "标识");
+  if (explicitId) {
+    return current.find((entry) => entry.id === explicitId);
+  }
+
+  const generatedId = readRequiredId(item);
+  return current.find((entry) => entry.id === generatedId)
+    ?? current.find((entry) => entry.id === item.title || entry.title === item.title || entry.name === item.title);
 }
 
 function readTextByLabels(item: ReadableItem, labels: string[]): string | undefined {
@@ -973,4 +1009,201 @@ function toUnsupportedBlock(itemId: string, block: ContentBlock): UnsupportedRea
     itemCount: block.kind === "list" ? block.items.length : undefined,
     textPreview: block.kind === "text" ? block.text.slice(0, 120) : undefined,
   };
+}
+
+function renderReadableIntentDocument(document: IntentIrDocument, title?: string): string {
+  const documentTitle = title ?? document.meta.name ?? document.meta.id ?? "Intent IR 可读导出";
+  const lines: string[] = [
+    `# ${documentTitle}`,
+    "",
+    "## 文档信息",
+    "",
+    `- 文档标识: ${document.meta.id}`,
+    `- 文档名称: ${document.meta.name}`,
+    `- 意图版本: ${document.meta.version}`,
+    `- 协议版本: ${document.meta.protocolVersion}`,
+    `- 当前状态: ${document.meta.status}`,
+  ];
+
+  if ((document.meta.owners ?? []).length > 0) {
+    lines.push(`- 负责人: ${document.meta.owners.join("、")}`);
+  }
+  if ((document.meta.sources ?? []).length > 0) {
+    lines.push(`- 输入来源: ${(document.meta.sources ?? []).join("、")}`);
+  }
+  if ((document.meta.extensions ?? []).length > 0) {
+    lines.push(`- 已启用扩展: ${(document.meta.extensions ?? []).join("、")}`);
+  }
+
+  const sections: Array<{ title: string; items: IntentIrCommonItem[]; render: (item: IntentIrCommonItem) => string[] }> = [
+    { title: SECTION_TITLE_MAP.goals ?? "项目目标", items: document.goals, render: (item) => renderGoal(item as Goal) },
+    { title: SECTION_TITLE_MAP.domainObjects ?? "系统分层", items: document.domainObjects, render: (item) => renderDomainObject(item as DomainObject) },
+    { title: SECTION_TITLE_MAP.invariants ?? "关键不变量", items: document.invariants, render: (item) => renderInvariant(item as Invariant) },
+    { title: SECTION_TITLE_MAP.behaviors ?? "关键行为", items: document.behaviors, render: (item) => renderBehavior(item as Behavior) },
+    { title: SECTION_TITLE_MAP.constraints ?? "工程约束", items: document.constraints, render: (item) => renderConstraint(item as Constraint) },
+    { title: SECTION_TITLE_MAP.interfaces ?? "外部接口", items: document.interfaces, render: (item) => renderInterface(item as InterfaceDefinition) },
+    { title: SECTION_TITLE_MAP.acceptance ?? "验收标准", items: document.acceptance, render: (item) => renderAcceptance(item as Acceptance) },
+    { title: SECTION_TITLE_MAP.decisions ?? "关键决策", items: document.decisions, render: (item) => renderDecision(item as Decision) },
+    { title: SECTION_TITLE_MAP.openIssues ?? "待确认问题", items: document.openIssues, render: (item) => renderOpenIssue(item as OpenIssue) },
+  ];
+
+  for (const section of sections) {
+    lines.push("", `## ${section.title}`, "");
+    for (const item of section.items) {
+      lines.push(...section.render(item), "");
+    }
+  }
+
+  return lines.join("\n").trimEnd();
+}
+
+function renderCommonItem(item: IntentIrCommonItem, title: string): string[] {
+  const lines = [`### ${title}`, "", `- 标识: ${item.id}`, `- 当前状态: ${item.status}`];
+
+  if (item.origin) {
+    lines.push(`- 来源: ${item.origin}`);
+  }
+  if (item.confidence !== undefined) {
+    lines.push(`- 置信度: ${item.confidence}`);
+  }
+  if (item.maturity) {
+    lines.push(`- 成熟度: ${item.maturity}`);
+  }
+  if (item.confirmation) {
+    lines.push(`- 确认状态: ${item.confirmation}`);
+  }
+  if (item.description) {
+    lines.push("", item.description);
+  }
+
+  return lines;
+}
+
+function renderGoal(item: Goal): string[] {
+  const lines = renderCommonItem(item, item.title ?? item.id);
+  if (item.priority) {
+    lines.splice(4, 0, `- 优先级: ${item.priority}`);
+  }
+  appendList(lines, "成功标准", item.successCriteria);
+  appendList(lines, "对应验证", item.verification);
+  return lines;
+}
+
+function renderDomainObject(item: DomainObject): string[] {
+  const lines = renderCommonItem(item, item.name ?? item.id);
+  lines.splice(4, 0, `- 类型: ${item.kind}`);
+  appendNamedEntries(lines, "关键属性", item.attributes?.map((entry) => formatAttributeEntry(entry)));
+  appendList(lines, "生命周期", item.lifecycle);
+  return lines;
+}
+
+function renderInvariant(item: Invariant): string[] {
+  const lines = renderCommonItem(item, item.title ?? item.id);
+  if (item.severity) {
+    lines.splice(4, 0, `- 严重级别: ${item.severity}`);
+  }
+  appendList(lines, "对应验证", item.verification);
+  return lines;
+}
+
+function renderBehavior(item: Behavior): string[] {
+  const lines = renderCommonItem(item, item.title ?? item.id);
+  appendText(lines, "触发条件", item.trigger);
+  appendList(lines, "主流程", item.flow);
+  appendList(lines, "失败语义", item.failureMode);
+  appendList(lines, "回滚要求", item.rollback);
+  return lines;
+}
+
+function renderConstraint(item: Constraint): string[] {
+  const lines = renderCommonItem(item, item.title ?? item.id);
+  if (item.priority) {
+    lines.splice(4, 0, `- 优先级: ${item.priority}`);
+  }
+  appendList(lines, "对应验证", item.verification);
+  if (item.metric) {
+    appendText(lines, "指标", item.metric);
+  }
+  if (item.threshold) {
+    appendText(lines, "阈值", item.threshold);
+  }
+  return lines;
+}
+
+function renderInterface(item: InterfaceDefinition): string[] {
+  const lines = renderCommonItem(item, item.name ?? item.id);
+  lines.splice(4, 0, `- 类型: ${item.kind}`);
+  appendNamedEntries(lines, "输入", item.inputs?.map((entry) => formatNamedEntry(entry.name, entry.type ?? entry.valueType ?? "string", entry.description)));
+  appendNamedEntries(lines, "输出", item.outputs?.map((entry) => formatNamedEntry(entry.name, entry.type ?? entry.valueType ?? "string", entry.description)));
+  appendText(lines, "版本策略", item.versioning);
+  appendText(lines, "兼容性要求", item.compatibility);
+  return lines;
+}
+
+function renderAcceptance(item: Acceptance): string[] {
+  const lines = renderCommonItem(item, item.title ?? item.id);
+  if (item.method) {
+    lines.splice(4, 0, `- 方法: ${item.method}`);
+  }
+  appendText(lines, "期望结果", item.expectedResult);
+  appendList(lines, "关联条目", item.linkedItems);
+  return lines;
+}
+
+function renderDecision(item: Decision): string[] {
+  const lines = renderCommonItem(item, item.title ?? item.id);
+  appendText(lines, "背景", item.context);
+  appendText(lines, "决策", item.decision);
+  appendList(lines, "权衡", item.tradeoffs);
+  return lines;
+}
+
+function renderOpenIssue(item: OpenIssue): string[] {
+  const lines = renderCommonItem(item, item.title ?? item.id);
+  if (item.kind) {
+    lines.splice(4, 0, `- 类型: ${item.kind}`);
+  }
+  if (item.blocking !== undefined) {
+    lines.splice(5, 0, `- 阻塞性: ${item.blocking}`);
+  }
+  if (item.owner) {
+    lines.splice(6, 0, `- 负责人: ${item.owner}`);
+  }
+  appendList(lines, "还需要的输入", item.neededInput);
+  appendList(lines, "当前建议", item.recommendation);
+  return lines;
+}
+
+function appendText(lines: string[], label: string, value: string | undefined): void {
+  if (!value) {
+    return;
+  }
+
+  lines.push("", `${label}:`, "", value);
+}
+
+function appendList(lines: string[], label: string, values: string[] | undefined): void {
+  if (!values || values.length === 0) {
+    return;
+  }
+
+  lines.push("", `${label}:`, "", ...values.map((value, index) => `${index + 1}. ${value}`));
+}
+
+function appendNamedEntries(lines: string[], label: string, values: string[] | undefined): void {
+  appendList(lines, label, values);
+}
+
+function formatNamedEntry(name: string, type: string, description?: string): string {
+  return description ? `${name}: ${type} | ${description}` : `${name}: ${type}`;
+}
+
+function formatAttributeEntry(entry: NonNullable<DomainObject["attributes"]>[number]): string {
+  if ((entry.valueType === undefined || entry.valueType === "string") && entry.required !== true) {
+    return entry.name;
+  }
+
+  const valueType = entry.valueType ?? entry.type ?? "string";
+  const required = entry.required ? "，必填" : "，可选";
+  return `${entry.name}: ${valueType}${required}`;
 }

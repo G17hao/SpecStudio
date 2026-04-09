@@ -48,6 +48,7 @@ export function validateIntentIr(document: IntentIrDocument): ValidationReport {
   });
 
   const unresolvedReferences = validateReferences(document, idMap, issues);
+  validateCrossSectionClosure(document, idMap, issues);
 
   return {
     ok: issues.every((issue) => issue.severity !== "error"),
@@ -58,6 +59,70 @@ export function validateIntentIr(document: IntentIrDocument): ValidationReport {
       unresolvedReferences,
     },
   };
+}
+
+function validateCrossSectionClosure(
+  document: IntentIrDocument,
+  idMap: Map<string, string>,
+  issues: ValidationIssue[],
+): void {
+  const acceptanceCoverage = new Map<string, string[]>();
+
+  document.acceptance.forEach((item, index) => {
+    const path = `acceptance[${index}]`;
+    if (!item.method) {
+      issues.push({ severity: "warning", message: "Acceptance item should declare method", path: `${path}.method` });
+    }
+    if (!item.expectedResult) {
+      issues.push({ severity: "warning", message: "Acceptance item should declare expectedResult", path: `${path}.expectedResult` });
+    }
+    if (!item.linkedItems || item.linkedItems.length === 0) {
+      issues.push({ severity: "warning", message: "Acceptance item should link back to at least one requirement item", path: `${path}.linkedItems` });
+      return;
+    }
+
+    for (const linkedItem of item.linkedItems) {
+      if (!idMap.has(linkedItem)) {
+        continue;
+      }
+      const coveredBy = acceptanceCoverage.get(linkedItem) ?? [];
+      coveredBy.push(item.id);
+      acceptanceCoverage.set(linkedItem, coveredBy);
+    }
+  });
+
+  document.goals.forEach((item, index) => {
+    if (!item.verification || item.verification.length === 0) {
+      issues.push({ severity: "warning", message: "Goal should declare verification coverage", path: `goals[${index}].verification` });
+    }
+  });
+
+  document.invariants.forEach((item, index) => {
+    if (!item.verification || item.verification.length === 0) {
+      issues.push({ severity: "warning", message: "Invariant should declare verification coverage", path: `invariants[${index}].verification` });
+    }
+  });
+
+  document.constraints.forEach((item, index) => {
+    if (!item.verification || item.verification.length === 0) {
+      issues.push({ severity: "warning", message: "Constraint should declare verification coverage", path: `constraints[${index}].verification` });
+    }
+  });
+
+  document.behaviors.forEach((item, index) => {
+    if ((item.status === "active" || item.status === "draft") && !acceptanceCoverage.has(item.id)) {
+      issues.push({ severity: "warning", message: "Behavior should be covered by acceptance linkedItems", path: `behaviors[${index}].id` });
+    }
+  });
+
+  document.interfaces.forEach((item, index) => {
+    if ((item.status === "active" || item.status === "draft") && !acceptanceCoverage.has(item.id)) {
+      issues.push({ severity: "warning", message: "Interface should be covered by acceptance linkedItems", path: `interfaces[${index}].id` });
+    }
+    if (!item.contract) {
+      issues.push({ severity: "warning", message: "Interface should declare contract", path: `interfaces[${index}].contract` });
+    }
+  });
 }
 
 function validateMeta(document: IntentIrDocument, issues: ValidationIssue[]): void {

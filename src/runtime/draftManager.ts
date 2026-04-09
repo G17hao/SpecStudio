@@ -13,6 +13,7 @@
 } from "../ir/draftModel";
 import { IntentIrDocument } from "../ir/model";
 import { EvaluatedItem, ExecutionPlan } from "../ir/confidenceModel";
+import { validateIntentIr } from "../ir/validateIntentIr";
 import { evaluateConfidence } from "./confidenceEvaluator";
 
 type SectionKey = Exclude<keyof IntentIrDocument, "meta">;
@@ -193,6 +194,17 @@ export function checkStageTransition(
     const unanswered = session.pendingQuestions.filter((q) => !q.answered && q.priority === "blocking");
     if (unanswered.length > 0) {
       blockingReasons.push(`${unanswered.length} 个阻塞性问题尚未解答`);
+    }
+
+    const validation = validateIntentIr(document);
+    const validationErrors = validation.issues.filter((issue) => issue.severity === "error");
+    const validationWarnings = validation.issues.filter((issue) => issue.severity === "warning");
+
+    if (validationErrors.length > 0) {
+      blockingReasons.push(`${validationErrors.length} 个结构校验错误尚未解决`);
+    }
+    if (validationWarnings.length > 0) {
+      blockingReasons.push(`${validationWarnings.length} 个跨区块校验警告尚未处理`);
     }
   }
 

@@ -3,6 +3,22 @@
   value: string;
 }
 
+export interface ReadableIdentityHint {
+  explicitId?: string;
+  anchor: string;
+  stableFingerprint: string;
+}
+
+export interface ReadableReferenceHint {
+  label: string;
+  references: string[];
+}
+
+export interface ReadableSemanticHints {
+  fieldLabels: string[];
+  references: ReadableReferenceHint[];
+}
+
 export interface TextBlock {
   kind: "text";
   label: string;
@@ -23,6 +39,8 @@ export interface ReadableItem {
   metadata: KeyValueEntry[];
   paragraphs: string[];
   blocks: ContentBlock[];
+  identity: ReadableIdentityHint;
+  semanticHints: ReadableSemanticHints;
 }
 
 export interface ReadableSection {
@@ -32,6 +50,8 @@ export interface ReadableSection {
   paragraphs: string[];
   blocks: ContentBlock[];
   items: ReadableItem[];
+  identity: ReadableIdentityHint;
+  semanticHints: ReadableSemanticHints;
 }
 
 export interface ReadableDocument {
@@ -39,4 +59,5 @@ export interface ReadableDocument {
   title: string;
   documentInfo: KeyValueEntry[];
   sections: ReadableSection[];
+  identity: ReadableIdentityHint;
 }

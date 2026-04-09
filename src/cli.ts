@@ -29,7 +29,7 @@ import {
 import { generateIntentProject } from "./runtime/generator";
 import { orchestrateIntent } from "./runtime/orchestrator";
 import { evaluateSubmission, SubmissionMode } from "./runtime/submissionEvaluator";
-import { buildProposalReportFromReadable, diffIntentIrDocuments, dumpIntentIrDocument, materializeReadableIntent, syncReadableIntent } from "./runtime/synchronizer";
+import { buildProposalReportFromReadable, diffIntentIrDocuments, dumpIntentIrDocument, exportReadableIntent, materializeReadableIntent, syncReadableIntent } from "./runtime/synchronizer";
 import { buildWorkbenchView } from "./runtime/workbench";
 
 process.stdout.on("error", handleBrokenPipe);
@@ -83,6 +83,9 @@ function main(): void {
       return;
     case "sync":
       runSync(args.slice(1));
+      return;
+    case "export-readable":
+      runExportReadable(args.slice(1));
       return;
     case "generate":
       runGenerate(args.slice(1));
@@ -367,6 +370,29 @@ function runSync(args: string[]): void {
   }
 }
 
+function runExportReadable(args: string[]): void {
+  const targetPath = args[0];
+  const outputPath = readOption(args, "--out");
+  const title = readOption(args, "--title");
+
+  if (!targetPath) {
+    console.error("Missing YAML IR path.");
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const document = loadIntentIrDocument(targetPath);
+  const result = exportReadableIntent(document, { outputPath, title });
+
+  if (outputPath) {
+    process.stdout.write(`${JSON.stringify({ outputPath: result.outputPath }, null, 2)}\n`);
+    return;
+  }
+
+  process.stdout.write(`${result.markdown}\n`);
+}
+
 function runGenerate(args: string[]): void {
   const targetPath = args[0];
   const compilationPath = args[1];
@@ -642,6 +668,7 @@ function printHelp(): void {
     "  specstudio diff <readable-markdown-path> <yaml-path>",
     "  specstudio materialize <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk] [--print-yaml]",
     "  specstudio sync <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk]",
+    "  specstudio export-readable <yaml-path> [--out <markdown-path>] [--title <document-title>]",
     "  specstudio generate <yaml-path> <compilation-path> [--out-root <directory>]",
     "  specstudio evaluate <yaml-path> [--auto-threshold <0-1>] [--warn-threshold <0-1>] [--interactive]",
     "  specstudio evaluate-submission <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--mode <generate|review>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
@@ -666,6 +693,7 @@ function printHelp(): void {
     "  npm run diff:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml",
     "  npm run materialize -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/materialized.yaml",
     "  npm run sync:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/synced.yaml",
+    "  node dist/cli.js export-readable schemas/examples/intent-ir-project.sample.yaml --out build/exported-readable.md",
     "  npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml --interactive",

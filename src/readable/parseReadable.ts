@@ -1,4 +1,14 @@
-﻿import { ReadableDocument, ReadableItem, ReadableSection, KeyValueEntry, ContentBlock } from "../types";
+﻿import { createHash } from "node:crypto";
+import {
+  ReadableDocument,
+  ReadableIdentityHint,
+  ReadableItem,
+  ReadableReferenceHint,
+  ReadableSection,
+  KeyValueEntry,
+  ContentBlock,
+  ReadableSemanticHints,
+} from "../types";
 
 interface HeadingRange {
   heading: string;
@@ -26,6 +36,7 @@ export function parseReadableDocument(markdown: string, sourcePath?: string): Re
     title,
     documentInfo,
     sections,
+    identity: buildIdentityHint([title, documentInfo.map((entry) => `${entry.label}:${entry.value}`).join("|")], readMetadataValue(documentInfo, "文档标识"), title),
   };
 }
 
@@ -75,6 +86,12 @@ function parseSection(section: HeadingRange, lines: string[]): ReadableSection {
       metadata: parsed.metadata,
       paragraphs: parsed.paragraphs,
       blocks: parsed.blocks,
+      identity: buildIdentityHint(
+        [section.title, range.title, parsed.metadata.map((entry) => `${entry.label}:${entry.value}`).join("|"), parsed.blocks.map((block) => block.label).join("|")],
+        readMetadataValue(parsed.metadata, "标识"),
+        `${section.title}-${range.title}`,
+      ),
+      semanticHints: buildSemanticHints(parsed.metadata, parsed.paragraphs, parsed.blocks),
     } satisfies ReadableItem;
   });
 
@@ -85,6 +102,12 @@ function parseSection(section: HeadingRange, lines: string[]): ReadableSection {
     paragraphs: parsedLead.paragraphs,
     blocks: parsedLead.blocks,
     items,
+    identity: buildIdentityHint(
+      [section.title, parsedLead.metadata.map((entry) => `${entry.label}:${entry.value}`).join("|"), parsedLead.blocks.map((block) => block.label).join("|")],
+      readMetadataValue(parsedLead.metadata, "标识"),
+      section.title,
+    ),
+    semanticHints: buildSemanticHints(parsedLead.metadata, parsedLead.paragraphs, parsedLead.blocks),
   };
 }
 
@@ -255,4 +278,79 @@ function parseMetadataLines(lines: string[]): KeyValueEntry[] {
 
 function stripOrderedPrefix(value: string): string {
   return value.replace(/^\d+\.\s*/, "").trim();
+}
+
+function buildIdentityHint(parts: string[], explicitId: string | undefined, fallbackAnchorSource: string): ReadableIdentityHint {
+  const normalizedParts = parts.map((part) => normalizeWhitespace(part)).filter(Boolean);
+  return {
+    explicitId,
+    anchor: toAnchor(explicitId ?? fallbackAnchorSource),
+    stableFingerprint: createHash("sha1").update(normalizedParts.join("|"), "utf8").digest("hex").slice(0, 12),
+  };
+}
+
+function buildSemanticHints(
+  metadata: KeyValueEntry[],
+  paragraphs: string[],
+  blocks: ContentBlock[],
+): ReadableSemanticHints {
+  const fieldLabels = Array.from(new Set([
+    ...metadata.map((entry) => entry.label),
+    ...blocks.map((block) => block.label),
+  ])).filter(Boolean);
+
+  const references = blocks
+    .map((block) => {
+      const sourceValues = block.kind === "list" ? block.items : [block.text];
+      const extracted = extractReferenceIds(sourceValues.join("\n"));
+      if (extracted.length === 0) {
+        return undefined;
+      }
+      return {
+        label: block.label,
+        references: extracted,
+      } satisfies ReadableReferenceHint;
+    })
+    .filter((entry): entry is ReadableReferenceHint => Boolean(entry));
+
+  if (references.length === 0) {
+    const fallback = extractReferenceIds([
+      ...paragraphs,
+      ...metadata.map((entry) => entry.value),
+    ].join("\n"));
+    if (fallback.length > 0) {
+      references.push({
+        label: "inline",
+        references: fallback,
+      });
+    }
+  }
+
+  return {
+    fieldLabels,
+    references,
+  };
+}
+
+function readMetadataValue(entries: KeyValueEntry[], label: string): string | undefined {
+  return entries.find((entry) => entry.label === label)?.value;
+}
+
+function extractReferenceIds(value: string): string[] {
+  const matches = value.match(/\b[a-z]+(?:\.[a-z0-9-]+)+\b/gi) ?? [];
+  return Array.from(new Set(matches.map((entry) => entry.trim())));
+}
+
+function normalizeWhitespace(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function toAnchor(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^\p{Letter}\p{Number}\-_.]+/gu, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "") || "item";
 }
