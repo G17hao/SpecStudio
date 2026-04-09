@@ -85,6 +85,7 @@
     "inspect-feedback": "npm run build --silent && node dist/cli.js inspect-feedback",
     "validate-decision": "npm run build --silent && node dist/cli.js validate-decision",
     "inspect-decision": "npm run build --silent && node dist/cli.js inspect-decision",
+    "submit": "npm run build --silent && node dist/cli.js submit",
     "generate:code": "npm run build --silent && node dist/cli.js generate",
     "evaluate:ir": "npm run build --silent && node dist/cli.js evaluate",
     "evaluate:submission": "npm run build --silent && node dist/cli.js evaluate-submission",

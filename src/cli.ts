@@ -17,7 +17,7 @@ import { summarizeIntentIr } from "./ir/summarizeIntentIr";
 import { validateIntentIr } from "./ir/validateIntentIr";
 import { parseReadableDocument } from "./readable/parseReadable";
 import { buildInteractiveView, evaluateConfidence } from "./runtime/confidenceEvaluator";
-import { planGitDrivenDelivery } from "./runtime/delivery";
+import { planGitDrivenDelivery, runLocalDeliveryPipeline } from "./runtime/delivery";
 import {
   advanceStage,
   analyzeSectionCoverage,
@@ -71,6 +71,9 @@ function main(): void {
       return;
     case "plan-delivery":
       runPlanDelivery(args.slice(1));
+      return;
+    case "submit":
+      runSubmit(args.slice(1));
       return;
     case "propose":
       runPropose(args.slice(1));
@@ -281,6 +284,64 @@ function runPlanDelivery(args: string[]): void {
 
   const plan = planGitDrivenDelivery(document, request);
   process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+}
+
+function runSubmit(args: string[]): void {
+  const readablePath = args[0];
+  const structuredPath = args[1];
+  const stageArg = readOption(args, "--stage") as DraftStage | undefined;
+  const autoThreshold = readOption(args, "--auto-threshold");
+  const warnThreshold = readOption(args, "--warn-threshold");
+  const feedbackPath = readOption(args, "--feedback");
+  const decisionPath = readOption(args, "--decision");
+  const structuredOutputPath = readOption(args, "--out-structured");
+  const readableOutputPath = readOption(args, "--out-readable");
+  const feedbackOutputPath = readOption(args, "--out-feedback");
+  const decisionOutputPath = readOption(args, "--out-decision");
+  const compilationPath = readOption(args, "--compilation");
+  const generationOutRoot = readOption(args, "--out-root");
+  const applyHighRisk = args.includes("--apply-high-risk");
+  const executeGenerate = args.includes("--execute-generate");
+
+  if (!readablePath || !structuredPath) {
+    console.error("Missing readable markdown path or YAML IR path.");
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const thresholds = {
+    autoExecute: autoThreshold ? parseFloat(autoThreshold) : DEFAULT_CONFIDENCE_THRESHOLDS.autoExecute,
+    warnExecute: warnThreshold ? parseFloat(warnThreshold) : DEFAULT_CONFIDENCE_THRESHOLDS.warnExecute,
+  };
+  const stage = stageArg && DRAFT_STAGE_ORDER.includes(stageArg) ? stageArg : "draft";
+  const readable = loadReadableDocument(readablePath);
+  const current = loadIntentIrDocument(structuredPath);
+  const feedbackReport = feedbackPath ? loadFeedbackReport(feedbackPath) : undefined;
+  const decisionRecord = decisionPath ? loadDecisionRecord(decisionPath) : undefined;
+  const compilationSpec = compilationPath ? loadCompilationSpec(compilationPath) : undefined;
+  const result = runLocalDeliveryPipeline(readable, current, {
+    stage,
+    thresholds,
+    applyHighRisk,
+    feedbackReport,
+    decisionRecord,
+    readablePath: path.resolve(process.cwd(), readablePath),
+    structuredPath: path.resolve(process.cwd(), structuredPath),
+    structuredOutputPath,
+    readableOutputPath,
+    feedbackOutputPath,
+    decisionOutputPath,
+    compilationSpec,
+    generationOutRoot,
+    executeGenerate,
+  });
+
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+
+  if (result.pipelineStatus !== "success") {
+    process.exitCode = 1;
+  }
 }
 
 function runPropose(args: string[]): void {
@@ -664,6 +725,7 @@ function printHelp(): void {
     "  specstudio inspect-decision <decision-yaml-path>",
     "  specstudio orchestrate <yaml-path> [--stage <stage>] [--action <action>] [--high-risk]",
     "  specstudio plan-delivery <yaml-path> [--intent-commit <ref>] [--code-target <ref>] [--doc <path>]",
+    "  specstudio submit <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--out-structured <yaml-path>] [--out-readable <markdown-path>] [--out-feedback <yaml-path>] [--out-decision <yaml-path>] [--compilation <yaml-path>] [--out-root <directory>] [--apply-high-risk] [--execute-generate] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
     "  specstudio propose <readable-markdown-path> <yaml-path>",
     "  specstudio diff <readable-markdown-path> <yaml-path>",
     "  specstudio materialize <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk] [--print-yaml]",
@@ -689,6 +751,7 @@ function printHelp(): void {
     "  npm run inspect-decision -- schemas/examples/specstudio-decision-record.sample.yaml",
     "  npm run orchestrate:ir -- schemas/examples/intent-ir-project.sample.yaml --stage sync --action readable-doc-updated",
     "  npm run plan:delivery -- schemas/examples/intent-ir-project.sample.yaml --intent-commit abc123 --code-target main",
+    "  node dist/cli.js submit docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out-structured build/submitted.yaml --out-feedback build/submitted-feedback.yaml --out-decision build/submitted-decision.yaml",
     "  npm run propose -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml",
     "  npm run diff:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml",
     "  npm run materialize -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/materialized.yaml",
