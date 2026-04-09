@@ -114,6 +114,28 @@
         validationKind: integration-test
       acceptance.sync-loop-design-complete:
         validationKind: manual-review
+      acceptance.milestone-doc-set-complete:
+        validationKind: manual-review
+      acceptance.confidence-tiers-work:
+        validationKind: integration-test
+      acceptance.draft-stages-advance:
+        validationKind: integration-test
+      acceptance.ids-remain-stable:
+        validationKind: integration-test
+      acceptance.structured-layer-used-for-sync:
+        validationKind: integration-test
+      acceptance.high-risk-change-proposal:
+        validationKind: manual-review
+      acceptance.agents-operate-on-shared-state:
+        validationKind: manual-review
+      acceptance.write-isolation-enforced:
+        validationKind: manual-review
+      acceptance.failure-coverage-validated:
+        validationKind: integration-test
+      acceptance.mvp-scope-controlled:
+        validationKind: manual-review
+      acceptance.editing-surface-works:
+        validationKind: manual-review
 
   generationPolicy:
     allowOverwrite: true

@@ -458,6 +458,8 @@ function runGenerate(args: string[]): void {
   const targetPath = args[0];
   const compilationPath = args[1];
   const outRoot = readOption(args, "--out-root");
+  const feedbackPath = readOption(args, "--feedback");
+  const decisionPath = readOption(args, "--decision");
 
   if (!targetPath || !compilationPath) {
     console.error("Missing YAML IR path or compilation spec path.");
@@ -468,7 +470,9 @@ function runGenerate(args: string[]): void {
 
   const document = loadIntentIrDocument(targetPath);
   const compilationSpec = loadCompilationSpec(compilationPath);
-  const result = generateIntentProject(document, compilationSpec, { outRoot });
+  const feedbackReport = feedbackPath ? loadFeedbackReport(feedbackPath) : undefined;
+  const decisionRecord = decisionPath ? loadDecisionRecord(decisionPath) : undefined;
+  const result = generateIntentProject(document, compilationSpec, { outRoot, feedbackReport, decisionRecord });
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 
   if (!result.readiness.ok) {
@@ -731,7 +735,7 @@ function printHelp(): void {
     "  specstudio materialize <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk] [--print-yaml]",
     "  specstudio sync <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk]",
     "  specstudio export-readable <yaml-path> [--out <markdown-path>] [--title <document-title>]",
-    "  specstudio generate <yaml-path> <compilation-path> [--out-root <directory>]",
+    "  specstudio generate <yaml-path> <compilation-path> [--out-root <directory>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>]",
     "  specstudio evaluate <yaml-path> [--auto-threshold <0-1>] [--warn-threshold <0-1>] [--interactive]",
     "  specstudio evaluate-submission <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--mode <generate|review>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
     "  specstudio workbench <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
@@ -758,6 +762,7 @@ function printHelp(): void {
     "  npm run sync:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/synced.yaml",
     "  node dist/cli.js export-readable schemas/examples/intent-ir-project.sample.yaml --out build/exported-readable.md",
     "  npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml",
+    "  node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml --interactive",
     "  npm run evaluate:submission -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml",

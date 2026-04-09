@@ -166,6 +166,12 @@ npm run materialize -- docs/examples/intent-ir-project-readable.sample.md schema
 npm run sync:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/synced.yaml
 ```
 
+从结构化 YAML 导出可读 Markdown：
+
+```bash
+node dist/cli.js export-readable schemas/examples/intent-ir-project.sample.yaml --out build/exported-readable.md
+```
+
 输出最小工作台聚合视图：
 
 ```bash
@@ -176,6 +182,12 @@ npm run workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/
 
 ```bash
 npm run evaluate:submission -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml
+```
+
+执行本地提交/交付 dry-run：
+
+```bash
+npm run submit -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out-structured build/submitted.yaml --out-readable build/submitted-readable.md --out-feedback build/submitted-feedback.yaml --out-decision build/submitted-decision.yaml
 ```
 
 如果要将 JSON 输出重定向给其他程序，优先使用：
@@ -196,6 +208,12 @@ npm run --silent workbench -- docs/examples/intent-ir-project-readable.sample.md
 npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml
 ```
 
+如果要把实现反馈和待决策项一起纳入 compile gate：
+
+```bash
+node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml
+```
+
 ## 产品实现文档
 
 - `docs/product/specstudio-requirements-editor-mvp.md`: 面向 SpecStudio 需求编辑器的 MVP 用户面、文档分层、状态流和 agent 分工
@@ -211,6 +229,7 @@ npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/
 5. 待确认决策与高风险变更入口
 6. 建议的下一步操作
 7. 可选接入外部实现反馈报告与决策记录 YAML
+8. 区分可自动 materialize 的低风险变更与必须走 proposal/confirmation 的高风险变更
 
 ## VS Code 侧边工作台
 
@@ -221,8 +240,9 @@ npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/
 1. 读取工作区中的需求 Markdown、结构化 IR、反馈报告和决策记录
 2. 在侧边栏展示提交评估器、下一步、待确认问题、diff、反馈收件箱和决策面板
 3. 可以直接打开需求文档、结构规格、反馈报告和决策记录
-4. 可以切换草案阶段、导出待确认问题、打开 diff 预览并推进到下一阶段
-5. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
+4. 可以执行提交审查、应用低风险结构变更、应用推荐决策、标记反馈已处理，并导出澄清模板
+5. 可以切换草案阶段、导出待确认问题、打开 diff 预览并推进到下一阶段
+6. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
 
 开发运行方式：
 
@@ -248,12 +268,15 @@ npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/
 1. 运行 CLI smoke test
 2. 运行完整测试
 3. 验证需求文档到结构化规格的最小闭环
+4. 运行本地 submit pipeline，并产出结构候选、反馈 artifact 和决策 artifact
+5. 将结构层导出回 Markdown，并验证双向 round-trip 的语义稳定性
+6. 在生成阶段把 acceptance mapping、feedback blockers 和 pending decisions 纳入 compile gate
 
 当前仓库还没有提供：
 
 1. 可直接使用的 Web 前端
 2. 专用需求编辑器界面
-3. 可写回文档的提交评估工作流
-4. 自动执行 Git 提交和后端可行性检查
+3. 真实 Git commit / PR 自动化
+4. 完整生产级后端可行性执行器
 
 这些能力仍处于产品设计和 CLI 底座阶段。

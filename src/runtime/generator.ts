@@ -1,5 +1,6 @@
 ﻿import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DecisionRecordDocument, ImplementationFeedbackReport } from "../artifacts/model";
 import {
   CompilationArtifact,
   CompilationReadinessReport,
@@ -25,9 +26,9 @@ const SECTION_ORDER: IntentIrSectionKey[] = [
 export function generateIntentProject(
   document: IntentIrDocument,
   compilationSpecDocument: CompilationSpecDocument,
-  options?: { outRoot?: string },
+  options?: { outRoot?: string; feedbackReport?: ImplementationFeedbackReport; decisionRecord?: DecisionRecordDocument },
 ): GenerationResult {
-  const readiness = evaluateCompilationReadiness(document, compilationSpecDocument);
+  const readiness = evaluateCompilationReadiness(document, compilationSpecDocument, options);
   const outRoot = resolveOutRoot(compilationSpecDocument, options?.outRoot);
 
   if (!readiness.ok) {
@@ -52,6 +53,7 @@ export function generateIntentProject(
 function evaluateCompilationReadiness(
   document: IntentIrDocument,
   compilationSpecDocument: CompilationSpecDocument,
+  options?: { feedbackReport?: ImplementationFeedbackReport; decisionRecord?: DecisionRecordDocument },
 ): CompilationReadinessReport {
   const compilation = compilationSpecDocument.compilation;
   const blockingItems: string[] = [];
@@ -87,6 +89,46 @@ function evaluateCompilationReadiness(
       if (item.status !== "resolved" && !allowedKinds.has(item.kind ?? "")) {
         blockingItems.push(`openIssues.${item.id}:${item.status}`);
       }
+    }
+  }
+
+  const acceptanceMappings = compilation.mappings.acceptanceMappings ?? {};
+  const verificationAcceptanceIds = new Set<string>([
+    ...document.goals.flatMap((item) => item.verification ?? []),
+    ...document.invariants.flatMap((item) => item.verification ?? []),
+    ...document.constraints.flatMap((item) => item.verification ?? []),
+  ]);
+
+  for (const acceptanceId of verificationAcceptanceIds) {
+    const acceptanceItem = document.acceptance.find((item) => item.id === acceptanceId);
+    if (!acceptanceItem) {
+      blockingItems.push(`acceptance.${acceptanceId}:missing`);
+      continue;
+    }
+    if (!acceptanceMappings[acceptanceId]) {
+      blockingItems.push(`acceptance.${acceptanceId}:missing-mapping`);
+    }
+    if (!acceptanceItem.method) {
+      blockingItems.push(`acceptance.${acceptanceId}:missing-method`);
+    }
+    if (!acceptanceItem.expectedResult) {
+      blockingItems.push(`acceptance.${acceptanceId}:missing-expected-result`);
+    }
+  }
+
+  for (const decision of document.decisions) {
+    if (decision.status === "draft" || decision.confirmation === "unconfirmed") {
+      blockingItems.push(`decisions.${decision.id}:unresolved`);
+    }
+  }
+
+  for (const pendingDecision of options?.decisionRecord?.pendingDecisions ?? []) {
+    blockingItems.push(`decisionRecord.${pendingDecision.id}:pending`);
+  }
+
+  for (const blockingItem of options?.feedbackReport?.blockingItems ?? []) {
+    if (blockingItem.status !== "resolved") {
+      blockingItems.push(`feedback.${blockingItem.id}:${blockingItem.status}`);
     }
   }
 

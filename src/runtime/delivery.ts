@@ -188,6 +188,8 @@ export function runLocalDeliveryPipeline(
   if (options?.executeGenerate && options.compilationSpec) {
     generation = generateIntentProject(materialized.outputDocument, options.compilationSpec, {
       outRoot: options.generationOutRoot,
+      feedbackReport,
+      decisionRecord,
     });
     stages.push({
       name: "generate-skeleton",
