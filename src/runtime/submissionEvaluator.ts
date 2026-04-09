@@ -83,6 +83,8 @@ export interface SubmissionEvaluation {
   summary: SubmissionEvaluationSummary;
   diffSummary: IntentIrDiffReport["summary"];
   pendingEdits: SubmissionPendingEdit[];
+  autoApplicableEdits: SubmissionPendingEdit[];
+  proposalRequiredEdits: SubmissionPendingEdit[];
   clarificationQuestions: SubmissionClarificationQuestion[];
   blockingReasons: SubmissionBlockingReason[];
   proposals: IntentIrProposal[];
@@ -121,6 +123,8 @@ export function evaluateSubmission(
   const pendingEdits = proposalReport.diffReport.items.map((item) =>
     buildPendingEdit(item, proposalReport.proposedDocument, current),
   );
+  const autoApplicableEdits = pendingEdits.filter((item) => !item.requiresConfirmation);
+  const proposalRequiredEdits = pendingEdits.filter((item) => item.requiresConfirmation);
   const clarificationQuestions = buildClarificationQuestions(
     pendingQuestions,
     unresolvedDecisions,
@@ -183,6 +187,8 @@ export function evaluateSubmission(
     },
     diffSummary: proposalReport.diffReport.summary,
     pendingEdits,
+    autoApplicableEdits,
+    proposalRequiredEdits,
     clarificationQuestions,
     blockingReasons,
     proposals: proposalReport.proposals,

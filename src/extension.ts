@@ -3,11 +3,22 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { loadDecisionRecord } from "./artifacts/loadDecisionRecord";
 import { loadFeedbackReport } from "./artifacts/loadFeedbackReport";
+import { loadCompilationSpec } from "./ir/loadCompilationSpec";
 import { DraftStage } from "./ir/draftModel";
 import { loadIntentIrDocument } from "./ir/loadIntentIr";
 import { parseReadableDocument } from "./readable/parseReadable";
+import { runLocalDeliveryPipeline } from "./runtime/delivery";
 import { findNearestProjectRoot } from "./runtime/findProjectRoot";
+import { materializeReadableIntent } from "./runtime/synchronizer";
 import { buildWorkbenchView, WorkbenchView } from "./runtime/workbench";
+import {
+  applyRecommendedDecisions,
+  buildClarificationTemplate,
+  resolveFeedbackBlockingItems,
+  writeClarificationTemplate,
+  writeDecisionRecordDocument,
+  writeFeedbackReportDocument,
+} from "./runtime/writeback";
 
 const VIEW_ID = "specstudio.workbenchView";
 
@@ -106,6 +117,21 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
       case "openSettings":
         await vscode.commands.executeCommand("workbench.action.openSettings", "specstudio.workbench");
         return;
+      case "submitReview":
+        await this.submitReview();
+        return;
+      case "applyLowRiskPatch":
+        await this.applyLowRiskPatch();
+        return;
+      case "applyRecommendedDecisions":
+        await this.applyRecommendedDecisions();
+        return;
+      case "resolveFeedback":
+        await this.resolveFeedback();
+        return;
+      case "exportClarificationTemplate":
+        await this.exportClarificationTemplate();
+        return;
       case "setStage": {
         const stage = (message as { stage?: string }).stage;
         if (stage) {
@@ -133,6 +159,7 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
     const structuredPath = configuration.get<string>("structuredPath") ?? "schemas/examples/intent-ir-project.sample.yaml";
     const feedbackPath = configuration.get<string>("feedbackPath") ?? "";
     const decisionPath = configuration.get<string>("decisionPath") ?? "";
+    const compilationPath = "schemas/examples/intent-ir-project.compilation-template.yaml";
     const stage = this.transientStageOverride ?? ((configuration.get<string>("stage") ?? "draft") as DraftStage);
 
     const readableAbsolutePath = path.resolve(workspaceRoot.rootPath, readablePath);
@@ -169,6 +196,7 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
       rootSource: workspaceRoot.source,
       readableAbsolutePath,
       structuredAbsolutePath,
+      compilationAbsolutePath: path.resolve(workspaceRoot.rootPath, compilationPath),
       feedbackAbsolutePath,
       decisionAbsolutePath,
     };
@@ -254,6 +282,102 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
 
     await this.updateStage(nextStage);
   }
+
+  private async submitReview(): Promise<void> {
+    if (!this.currentContext) {
+      return;
+    }
+
+    const readable = parseReadableDocument(readFileSync(this.currentContext.readableAbsolutePath, "utf8"), this.currentContext.readableAbsolutePath);
+    const current = loadIntentIrDocument(this.currentContext.structuredAbsolutePath);
+    const feedbackReport = this.currentContext.feedbackAbsolutePath && existsSync(this.currentContext.feedbackAbsolutePath)
+      ? loadFeedbackReport(this.currentContext.feedbackAbsolutePath)
+      : undefined;
+    const decisionRecord = this.currentContext.decisionAbsolutePath && existsSync(this.currentContext.decisionAbsolutePath)
+      ? loadDecisionRecord(this.currentContext.decisionAbsolutePath)
+      : undefined;
+    const outputDirectory = path.join(this.currentContext.rootPath, "build", "specstudio");
+    const compilationSpec = existsSync(this.currentContext.compilationAbsolutePath)
+      ? loadCompilationSpec(this.currentContext.compilationAbsolutePath)
+      : undefined;
+    const result = runLocalDeliveryPipeline(readable, current, {
+      stage: this.currentContext.view.metadata.stage,
+      readablePath: this.currentContext.readableAbsolutePath,
+      structuredPath: this.currentContext.structuredAbsolutePath,
+      feedbackReport,
+      decisionRecord,
+      structuredOutputPath: path.join(outputDirectory, "submitted-structured.yaml"),
+      readableOutputPath: path.join(outputDirectory, "submitted-readable.md"),
+      feedbackOutputPath: this.currentContext.feedbackAbsolutePath,
+      decisionOutputPath: this.currentContext.decisionAbsolutePath,
+      compilationSpec,
+      generationOutRoot: path.join(outputDirectory, "generated"),
+      executeGenerate: false,
+    });
+
+    void vscode.window.showInformationMessage(`提交审查已完成，当前状态：${result.pipelineStatus}`);
+    await this.refresh();
+  }
+
+  private async applyLowRiskPatch(): Promise<void> {
+    if (!this.currentContext) {
+      return;
+    }
+
+    const readable = parseReadableDocument(readFileSync(this.currentContext.readableAbsolutePath, "utf8"), this.currentContext.readableAbsolutePath);
+    const current = loadIntentIrDocument(this.currentContext.structuredAbsolutePath);
+    const result = materializeReadableIntent(readable, current, {
+      outputPath: this.currentContext.structuredAbsolutePath,
+      applyHighRisk: false,
+    });
+
+    void vscode.window.showInformationMessage(`已应用低风险结构变更，剩余待确认 ${result.skippedDiff.summary.confirmationRequired} 项。`);
+    await this.refresh();
+  }
+
+  private async applyRecommendedDecisions(): Promise<void> {
+    if (!this.currentContext?.decisionAbsolutePath || !existsSync(this.currentContext.decisionAbsolutePath)) {
+      void vscode.window.showWarningMessage("当前没有可写入的决策记录。请先执行提交审查生成 decision artifact。");
+      return;
+    }
+
+    const decisionRecord = loadDecisionRecord(this.currentContext.decisionAbsolutePath);
+    const nextRecord = applyRecommendedDecisions(decisionRecord, {
+      confirmedBy: "user",
+      notes: "Applied from SpecStudio workbench.",
+    });
+    writeDecisionRecordDocument(nextRecord, this.currentContext.decisionAbsolutePath);
+
+    void vscode.window.showInformationMessage("已应用推荐决策并写回 decision record。");
+    await this.refresh();
+  }
+
+  private async resolveFeedback(): Promise<void> {
+    if (!this.currentContext?.feedbackAbsolutePath || !existsSync(this.currentContext.feedbackAbsolutePath)) {
+      void vscode.window.showWarningMessage("当前没有可写入的反馈报告。请先执行提交审查生成 feedback artifact。");
+      return;
+    }
+
+    const feedbackReport = loadFeedbackReport(this.currentContext.feedbackAbsolutePath);
+    const nextReport = resolveFeedbackBlockingItems(feedbackReport, {
+      note: "Resolved from the SpecStudio workbench after review.",
+    });
+    writeFeedbackReportDocument(nextReport, this.currentContext.feedbackAbsolutePath);
+
+    void vscode.window.showInformationMessage("已将当前反馈阻塞项标记为已处理。");
+    await this.refresh();
+  }
+
+  private async exportClarificationTemplate(): Promise<void> {
+    if (!this.currentContext) {
+      return;
+    }
+
+    const outputPath = path.join(this.currentContext.rootPath, "build", "specstudio", "clarification-template.md");
+    const template = buildClarificationTemplate(this.currentContext.view);
+    const absolutePath = writeClarificationTemplate(template, outputPath);
+    await this.openDocument(absolutePath);
+  }
 }
 
 interface LoadedWorkbenchContext {
@@ -263,6 +387,7 @@ interface LoadedWorkbenchContext {
   rootSource: WorkspaceRootSource;
   readableAbsolutePath: string;
   structuredAbsolutePath: string;
+  compilationAbsolutePath: string;
   feedbackAbsolutePath?: string;
   decisionAbsolutePath?: string;
 }
@@ -292,6 +417,7 @@ function renderWorkbenchHtml(webview: vscode.Webview, view: WorkbenchView): stri
     `<li><strong>模式</strong> ${escapeHtml(formatSubmissionMode(submission.mode))}</li>`,
     `<li><strong>状态</strong> <span class="risk risk-${escapeHtml(statusToRisk(submission.evaluationStatus))}">${escapeHtml(formatSubmissionStatus(submission.evaluationStatus))}</span></li>`,
     `<li><strong>待评估编辑</strong> ${submission.summary.totalPendingEdits} 项，其中 ${submission.summary.confirmationRequired} 项需确认</li>`,
+    `<li><strong>可自动应用</strong> ${submission.autoApplicableEdits.length} 项，<strong>仅提案</strong> ${submission.proposalRequiredEdits.length} 项</li>`,
     `<li><strong>待澄清</strong> ${submission.summary.clarificationCount} 项，待决策 ${submission.summary.unresolvedDecisionCount} 项</li>`,
     `<li><strong>可提交</strong> ${submission.summary.canSubmit ? "是" : "否"}</li>`,
     ...submission.blockingReasons.slice(0, 3).map((item) => `<li><strong>阻塞</strong> ${escapeHtml(item.title)}: ${escapeHtml(item.reason)}</li>`),
@@ -526,6 +652,11 @@ function renderWorkbenchHtml(webview: vscode.Webview, view: WorkbenchView): stri
       <div class="chip-row">${stageChips}</div>
       <div class="button-row">
         ${fileActions}
+        <button data-command="submitReview">提交审查</button>
+        <button data-command="applyLowRiskPatch">应用低风险变更</button>
+        <button data-command="applyRecommendedDecisions">应用推荐决策</button>
+        <button data-command="resolveFeedback">标记反馈已处理</button>
+        <button class="secondary" data-command="exportClarificationTemplate">导出澄清模板</button>
         <button class="secondary" data-command="openDiff">查看 Diff JSON</button>
         <button class="secondary" data-command="openQuestions">导出待确认问题</button>
         <button class="secondary" data-command="openSettings">打开工作台设置</button>

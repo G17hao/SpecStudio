@@ -43,6 +43,7 @@ describe("workbench aggregation", () => {
     expect(view.readable.sectionCount).toBeGreaterThan(0);
   expect(view.panels.submissionEvaluator.mode).toBe("review");
   expect(view.panels.submissionEvaluator.evaluationStatus).toBe("blocked");
+    expect(view.panels.submissionEvaluator.proposalRequiredEdits.length).toBeGreaterThanOrEqual(0);
     expect(view.panels.requirementWorkbench.sectionStatuses.length).toBe(9);
     expect(Array.isArray(view.panels.requirementWorkbench.pendingQuestions)).toBe(true);
     expect(view.panels.structuredDiffPreview.summary).toBeDefined();
