@@ -41,8 +41,8 @@ describe("workbench aggregation", () => {
 
     expect(view.metadata.stage).toBe("draft");
     expect(view.readable.sectionCount).toBeGreaterThan(0);
-  expect(view.panels.submissionEvaluator.mode).toBe("review");
-  expect(view.panels.submissionEvaluator.evaluationStatus).toBe("blocked");
+    expect(view.panels.submissionEvaluator.mode).toBe("review");
+    expect(view.panels.submissionEvaluator.evaluationStatus).toBe("blocked");
     expect(view.panels.submissionEvaluator.proposalRequiredEdits.length).toBeGreaterThanOrEqual(0);
     expect(view.panels.requirementWorkbench.sectionStatuses.length).toBe(9);
     expect(Array.isArray(view.panels.requirementWorkbench.pendingQuestions)).toBe(true);
@@ -51,6 +51,28 @@ describe("workbench aggregation", () => {
     expect(view.panels.feedbackInbox.feedbackReport?.blockingItems.length).toBeGreaterThan(0);
     expect(view.panels.decisionPanel.decisionRecord?.pendingDecisions.length).toBeGreaterThan(0);
     expect(Array.isArray(view.nextActions)).toBe(true);
+  });
+
+  it("drops resolved feedback blockers from inbox and pending entries", () => {
+    const readable = parseReadableDocument(readFileSync(readablePath, "utf8"), readablePath);
+    const current = loadIntentIrDocument(structuredPath);
+    const feedbackReport = loadFeedbackReport(feedbackPath);
+    const resolvedFeedbackReport = {
+      ...feedbackReport,
+      blockingItems: feedbackReport.blockingItems.map((item) => ({
+        ...item,
+        status: "resolved",
+      })),
+    };
+
+    const view = buildWorkbenchView(readable, current, {
+      stage: "draft",
+      feedbackReport: resolvedFeedbackReport,
+    });
+
+    expect(view.panels.feedbackInbox.totalOpenIssues).toBe(0);
+    expect(view.panels.feedbackInbox.feedbackReport?.blockingItems).toHaveLength(0);
+    expect(view.panels.decisionPanel.pendingEntries.some((entry) => entry.source === "feedback-report-item")).toBe(false);
   });
 
   it("CLI workbench command returns aggregated JSON", () => {

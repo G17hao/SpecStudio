@@ -117,6 +117,8 @@ export function evaluateSubmission(
   const blockingOpenIssues = workingDocument.openIssues.filter(
     (item) => item.blocking === true && item.status !== "resolved",
   );
+  const feedbackBlockingItems = filterActiveFeedbackBlockingItems(options?.feedbackReport);
+  const pendingDecisionRecords = filterPendingDecisionRecords(options?.decisionRecord);
   const unresolvedDecisions = workingDocument.decisions.filter(
     (item) => item.status === "draft" || item.confirmation === "unconfirmed",
   );
@@ -130,21 +132,21 @@ export function evaluateSubmission(
     unresolvedDecisions,
     blockingOpenIssues,
     proposalReport.unsupportedReadableBlocks,
-    options?.feedbackReport,
-    options?.decisionRecord,
+    feedbackBlockingItems,
+    pendingDecisionRecords,
   );
   const blockingReasons = buildBlockingReasons(
     validationReport.issues,
     blockingOpenIssues,
-    options?.feedbackReport,
+    feedbackBlockingItems,
   );
 
   const confirmationRequired = proposalReport.diffReport.summary.confirmationRequired;
   const blockingQuestionCount = clarificationQuestions.filter((question) => question.priority === "blocking").length;
   const importantQuestionCount = clarificationQuestions.filter((question) => question.priority === "important").length;
-  const backendBlockerCount = blockingOpenIssues.length + (options?.feedbackReport?.blockingItems.length ?? 0);
+  const backendBlockerCount = blockingOpenIssues.length + feedbackBlockingItems.length;
   const validationErrorCount = validationReport.issues.filter((issue) => issue.severity === "error").length;
-  const unresolvedDecisionCount = unresolvedDecisions.length + (options?.decisionRecord?.pendingDecisions.length ?? 0);
+  const unresolvedDecisionCount = unresolvedDecisions.length + pendingDecisionRecords.length;
   const unsupportedBlockCount = proposalReport.unsupportedReadableBlocks.length;
   const canSubmit =
     validationErrorCount === 0 &&
@@ -210,6 +212,18 @@ export function evaluateSubmission(
   };
 }
 
+function filterActiveFeedbackBlockingItems(
+  feedbackReport?: ImplementationFeedbackReport,
+): ImplementationFeedbackReport["blockingItems"] {
+  return (feedbackReport?.blockingItems ?? []).filter((item) => item.status !== "resolved");
+}
+
+function filterPendingDecisionRecords(
+  decisionRecord?: DecisionRecordDocument,
+): DecisionRecordDocument["pendingDecisions"] {
+  return (decisionRecord?.pendingDecisions ?? []).filter((item) => item.status !== "resolved");
+}
+
 function inferSubmissionMode(current?: IntentIrDocument): SubmissionMode {
   return current ? "review" : "generate";
 }
@@ -250,8 +264,8 @@ function buildClarificationQuestions(
   unresolvedDecisions: Decision[],
   blockingOpenIssues: OpenIssue[],
   unsupportedReadableBlocks: UnsupportedReadableBlock[],
-  feedbackReport?: ImplementationFeedbackReport,
-  decisionRecord?: DecisionRecordDocument,
+  feedbackBlockingItems: ImplementationFeedbackReport["blockingItems"],
+  pendingDecisionRecords: DecisionRecordDocument["pendingDecisions"],
 ): SubmissionClarificationQuestion[] {
   return [
     ...pendingQuestions.map((question) => ({
@@ -285,7 +299,7 @@ function buildClarificationQuestions(
       targetItemId: issue.id,
       linkedEntryId: issue.id,
     })),
-    ...(feedbackReport?.blockingItems ?? []).map((item) => ({
+    ...feedbackBlockingItems.map((item) => ({
       questionId: `feedback-${item.id}`,
       source: "feedback-report-item" as const,
       priority: "blocking" as QuestionPriority,
@@ -295,7 +309,7 @@ function buildClarificationQuestions(
       targetItemId: item.linkedItems?.[0],
       suggestedAnswer: item.suggestedAlternatives?.[0],
     })),
-    ...(decisionRecord?.pendingDecisions ?? []).map((item) => ({
+    ...pendingDecisionRecords.map((item) => ({
       questionId: `decision-record-${item.id}`,
       source: "decision-record-item" as const,
       priority: "important" as QuestionPriority,
@@ -320,7 +334,7 @@ function buildClarificationQuestions(
 function buildBlockingReasons(
   issues: ValidationIssue[],
   blockingOpenIssues: OpenIssue[],
-  feedbackReport?: ImplementationFeedbackReport,
+  feedbackBlockingItems: ImplementationFeedbackReport["blockingItems"],
 ): SubmissionBlockingReason[] {
   return [
     ...issues
@@ -338,7 +352,7 @@ function buildBlockingReasons(
       reason: item.description ?? item.recommendation?.join("；") ?? "存在未解决阻塞问题。",
       linkedItemId: item.id,
     })),
-    ...(feedbackReport?.blockingItems ?? []).map((item) => ({
+    ...feedbackBlockingItems.map((item) => ({
       entryId: item.id,
       source: "feedback-report-item" as const,
       title: item.title,

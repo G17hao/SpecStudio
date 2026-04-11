@@ -47,6 +47,28 @@ describe("submission evaluator", () => {
     expect(result.blockingReasons.some((reason) => reason.source === "feedback-report-item")).toBe(true);
   });
 
+  it("ignores resolved feedback blockers when counting backend blockers", () => {
+    const readable = parseReadableDocument(readFileSync(readablePath, "utf8"), readablePath);
+    const current = loadIntentIrDocument(structuredPath);
+    const feedbackReport = loadFeedbackReport(feedbackPath);
+    const resolvedFeedbackReport = {
+      ...feedbackReport,
+      blockingItems: feedbackReport.blockingItems.map((item) => ({
+        ...item,
+        status: "resolved",
+      })),
+    };
+
+    const result = evaluateSubmission(readable, current, {
+      stage: "draft",
+      feedbackReport: resolvedFeedbackReport,
+    });
+
+    expect(result.summary.backendBlockerCount).toBe(0);
+    expect(result.clarificationQuestions.some((question) => question.source === "feedback-report-item")).toBe(false);
+    expect(result.blockingReasons.some((reason) => reason.source === "feedback-report-item")).toBe(false);
+  });
+
   it("CLI evaluate-submission command returns JSON and non-zero status when submission is not ready", () => {
     let output = "";
     let failed = false;

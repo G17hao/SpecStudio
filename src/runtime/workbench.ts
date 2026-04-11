@@ -132,9 +132,12 @@ export function buildWorkbenchView(
   const pendingQuestions = generatePendingQuestions(workingDocument, plan, stage);
   session.pendingQuestions = pendingQuestions;
   const transitionCheck = checkStageTransition(session, workingDocument);
+  const unresolvedOpenIssues = workingDocument.openIssues.filter((item) => item.status !== "resolved");
   const blockingOpenIssues = workingDocument.openIssues.filter(
     (item) => item.blocking === true && item.status !== "resolved",
   );
+  const feedbackBlockingItems = (options?.feedbackReport?.blockingItems ?? []).filter((item) => item.status !== "resolved");
+  const pendingDecisionRecords = (options?.decisionRecord?.pendingDecisions ?? []).filter((item) => item.status !== "resolved");
   const unresolvedDecisions = workingDocument.decisions.filter(
     (item) => item.status === "draft" || item.confirmation === "unconfirmed",
   );
@@ -142,8 +145,8 @@ export function buildWorkbenchView(
     proposalReport.proposals,
     unresolvedDecisions,
     blockingOpenIssues,
-    options?.feedbackReport,
-    options?.decisionRecord,
+    feedbackBlockingItems,
+    pendingDecisionRecords,
   );
   const submissionEvaluator = evaluateSubmission(readable, current, {
     stage,
@@ -186,14 +189,14 @@ export function buildWorkbenchView(
         unsupportedReadableBlocks: proposalReport.unsupportedReadableBlocks,
       },
       feedbackInbox: {
-        totalOpenIssues: workingDocument.openIssues.length,
+        totalOpenIssues: unresolvedOpenIssues.length,
         blockingOpenIssues,
         allOpenIssues: workingDocument.openIssues,
         feedbackReport: options?.feedbackReport
           ? {
               reportId: options.feedbackReport.meta.id,
               summary: options.feedbackReport.summary,
-              blockingItems: options.feedbackReport.blockingItems,
+              blockingItems: feedbackBlockingItems,
               evidence: options.feedbackReport.evidence,
               suggestedRoutes: options.feedbackReport.suggestedRoutes,
             }
@@ -206,7 +209,7 @@ export function buildWorkbenchView(
           ? {
               recordId: options.decisionRecord.meta.id,
               summary: options.decisionRecord.summary,
-              pendingDecisions: options.decisionRecord.pendingDecisions,
+              pendingDecisions: pendingDecisionRecords,
               confirmedDecisionCount: options.decisionRecord.confirmedDecisions.length,
               confirmationCount: options.decisionRecord.confirmations.length,
             }
@@ -220,8 +223,8 @@ export function buildWorkbenchView(
         confirmationRequiredCount: proposalReport.diffReport.summary.confirmationRequired,
         unsupportedReadableBlocks: proposalReport.unsupportedReadableBlocks,
         blockingOpenIssueCount: blockingOpenIssues.length,
-        feedbackBlockingItemCount: options?.feedbackReport?.blockingItems.length ?? 0,
-        pendingDecisionRecordCount: options?.decisionRecord?.pendingDecisions.length ?? 0,
+        feedbackBlockingItemCount: feedbackBlockingItems.length,
+        pendingDecisionRecordCount: pendingDecisionRecords.length,
         transitionCheck,
       }),
     ),
@@ -240,8 +243,8 @@ function buildPendingEntries(
   proposals: IntentIrProposal[],
   unresolvedDecisions: Decision[],
   blockingOpenIssues: OpenIssue[],
-  feedbackReport?: ImplementationFeedbackReport,
-  decisionRecord?: DecisionRecordDocument,
+  feedbackBlockingItems: ImplementationFeedbackReport["blockingItems"],
+  pendingDecisionRecords: DecisionRecordDocument["pendingDecisions"],
 ): PendingDecisionEntry[] {
   return [
     ...proposals.map((proposal) => ({
@@ -268,7 +271,7 @@ function buildPendingEntries(
       risk: "high" as DiffRiskLevel,
       linkedItemId: item.id,
     })),
-    ...(feedbackReport?.blockingItems ?? []).map((item) => ({
+    ...feedbackBlockingItems.map((item) => ({
       entryId: item.id,
       source: "feedback-report-item" as const,
       title: item.title,
@@ -276,7 +279,7 @@ function buildPendingEntries(
       risk: "high" as DiffRiskLevel,
       linkedItemId: item.id,
     })),
-    ...(decisionRecord?.pendingDecisions ?? []).map((item) => ({
+    ...pendingDecisionRecords.map((item) => ({
       entryId: item.id,
       source: "decision-record-item" as const,
       title: item.title,
