@@ -10,6 +10,7 @@ import {
   IntentIrSectionKey,
 } from "../ir/compilationModel";
 import { DomainObject, IntentIrCommonItem, IntentIrDocument } from "../ir/model";
+import { buildIntentItemReference } from "./itemReference";
 
 const SECTION_ORDER: IntentIrSectionKey[] = [
   "goals",
@@ -67,7 +68,7 @@ function evaluateCompilationReadiness(
     for (const section of compilation.gating.draftBlockingSections ?? []) {
       for (const item of document[section]) {
         if (item.status === "draft" && !allowedDraftItemIds.has(item.id)) {
-          blockingItems.push(`${section}.${item.id}:draft`);
+          blockingItems.push(`${buildIntentItemReference(section, item.id)}:draft`);
         }
       }
     }
@@ -77,7 +78,7 @@ function evaluateCompilationReadiness(
     for (const section of compilation.gating.requiredConfirmations ?? []) {
       for (const item of document[section]) {
         if (item.confirmation === "unconfirmed") {
-          blockingItems.push(`${section}.${item.id}:unconfirmed`);
+          blockingItems.push(`${buildIntentItemReference(section, item.id)}:unconfirmed`);
         }
       }
     }
@@ -87,7 +88,7 @@ function evaluateCompilationReadiness(
     const allowedKinds = new Set(compilation.gating.allowedOpenIssueKinds ?? []);
     for (const item of document.openIssues) {
       if (item.status !== "resolved" && !allowedKinds.has(item.kind ?? "")) {
-        blockingItems.push(`openIssues.${item.id}:${item.status}`);
+        blockingItems.push(`${buildIntentItemReference("openIssues", item.id)}:${item.status}`);
       }
     }
   }
@@ -102,23 +103,23 @@ function evaluateCompilationReadiness(
   for (const acceptanceId of verificationAcceptanceIds) {
     const acceptanceItem = document.acceptance.find((item) => item.id === acceptanceId);
     if (!acceptanceItem) {
-      blockingItems.push(`acceptance.${acceptanceId}:missing`);
+      blockingItems.push(`${buildIntentItemReference("acceptance", acceptanceId)}:missing`);
       continue;
     }
     if (!acceptanceMappings[acceptanceId]) {
-      blockingItems.push(`acceptance.${acceptanceId}:missing-mapping`);
+      blockingItems.push(`${buildIntentItemReference("acceptance", acceptanceId)}:missing-mapping`);
     }
     if (!acceptanceItem.method) {
-      blockingItems.push(`acceptance.${acceptanceId}:missing-method`);
+      blockingItems.push(`${buildIntentItemReference("acceptance", acceptanceId)}:missing-method`);
     }
     if (!acceptanceItem.expectedResult) {
-      blockingItems.push(`acceptance.${acceptanceId}:missing-expected-result`);
+      blockingItems.push(`${buildIntentItemReference("acceptance", acceptanceId)}:missing-expected-result`);
     }
   }
 
   for (const decision of document.decisions) {
     if (decision.status === "draft" || decision.confirmation === "unconfirmed") {
-      blockingItems.push(`decisions.${decision.id}:unresolved`);
+      blockingItems.push(`${buildIntentItemReference("decisions", decision.id)}:unresolved`);
     }
   }
 

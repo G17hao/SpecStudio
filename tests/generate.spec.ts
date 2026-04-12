@@ -79,6 +79,6 @@ describe("code generation", () => {
     const result = generateIntentProject(document, compilationSpec, { outRoot: outputRoot });
 
     expect(result.readiness.ok).toBe(false);
-    expect(result.readiness.blockingItems).toContain("acceptance.acceptance.missing-mapping:missing");
+    expect(result.readiness.blockingItems).toContain("acceptance.missing-mapping:missing");
   });
 });

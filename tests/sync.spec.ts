@@ -134,4 +134,16 @@ describe("sync and feedback loop", () => {
     expect(buildIntentDiffSelectionKey(result.appliedDiff.items[0]!)).toBe(buildIntentDiffSelectionKey(selected!));
     expect(result.skippedDiff.items.length).toBe(proposalReport.diffReport.items.length - 1);
   });
+
+  it("avoids duplicated section prefixes in diff paths and summaries", () => {
+    const readable = parseReadableDocument(readFileSync(readablePath, "utf8"), readablePath);
+    const current = loadIntentIrDocument(structuredPath);
+    const proposalReport = buildProposalReportFromReadable(readable, current);
+    const acceptanceDiff = proposalReport.diffReport.items.find((item) => item.itemId === "acceptance.agent-prompt-per-stage");
+
+    expect(acceptanceDiff).toBeDefined();
+    expect(acceptanceDiff?.changes.some((change) => change.path.startsWith("acceptance.acceptance."))).toBe(false);
+    expect(acceptanceDiff?.changes.some((change) => change.path === "acceptance.agent-prompt-per-stage.title")).toBe(true);
+    expect(acceptanceDiff?.changes.some((change) => change.reason === "标题发生变化")).toBe(true);
+  });
 });

@@ -19,6 +19,7 @@ import { ReadableDocument } from "../types";
 import { buildInteractiveView, evaluateConfidence } from "./confidenceEvaluator";
 import { buildLocalDeliveryHandoff, resolveDeliveryPipelineStatus } from "./delivery";
 import { analyzeSectionCoverage, checkStageTransition, createDraftSession, generatePendingQuestions } from "./draftManager";
+import { buildIntentItemReference, resolveIntentItemDisplayName } from "./itemReference";
 import { evaluateSubmission, SubmissionEvaluation } from "./submissionEvaluator";
 import { buildProposalReportFromReadable } from "./synchronizer";
 
@@ -151,6 +152,7 @@ export function buildWorkbenchView(
     (item) => item.status === "draft" || item.confirmation === "unconfirmed",
   );
   const pendingEntries = buildPendingEntries(
+    workingDocument,
     proposalReport.proposals,
     unresolvedDecisions,
     blockingOpenIssues,
@@ -268,6 +270,7 @@ function countReadableItems(readable: ReadableDocument): number {
 }
 
 function buildPendingEntries(
+  document: IntentIrDocument,
   proposals: IntentIrProposal[],
   unresolvedDecisions: Decision[],
   blockingOpenIssues: OpenIssue[],
@@ -280,10 +283,10 @@ function buildPendingEntries(
     ...proposals.map((proposal) => ({
       entryId: proposal.proposalId,
       source: "diff-proposal" as const,
-      title: `${proposal.section}.${proposal.itemId}`,
+      title: resolveIntentItemDisplayName(document, proposal.section as Exclude<keyof IntentIrDocument, "meta">, proposal.itemId),
       summary: proposal.rationale,
       risk: proposal.risk,
-      linkedItemId: proposal.itemId,
+      linkedItemId: buildIntentItemReference(proposal.section as Exclude<keyof IntentIrDocument, "meta">, proposal.itemId),
     })),
     ...unresolvedDecisions.map((item) => ({
       entryId: item.id,

@@ -18,6 +18,7 @@ import { DraftStage } from "../ir/draftModel";
 import { DeliveryPlan, DeliveryRequest, IntentIrDiffReport, IntentIrDocument } from "../ir/model";
 import { ReadableDocument } from "../types";
 import { generateIntentProject } from "./generator";
+import { buildIntentItemReference, resolveIntentItemDisplayName } from "./itemReference";
 import { evaluateSubmission, SubmissionEvaluation } from "./submissionEvaluator";
 import { buildProposalReportFromReadable, dumpIntentIrDocument, exportReadableIntent, materializeReadableIntent } from "./synchronizer";
 import { writeDecisionRecord, writeFeedbackReport } from "../artifacts/io";
@@ -582,18 +583,27 @@ function buildDecisionRecord(
   locale?: string,
 ): DecisionRecordDocument {
   const i18n = createI18n(locale);
-  const generatedPendingDecisions = evaluation.proposals.map((proposal, index) => ({
-    id: `decision.proposal.${proposal.proposalId}`,
-    title: i18n.text({
-      en: `Confirm structured change ${proposal.section}.${proposal.itemId}`,
-      zh: `确认结构化变更 ${proposal.section}.${proposal.itemId}`,
-    }),
-    status: "draft",
-    context: proposal.rationale,
-    options: buildProposalDecisionOptions(proposal.itemId, locale),
-    recommendedOptionId: proposal.risk === "medium" ? "option.apply-proposal" : undefined,
-    linkedItems: [proposal.itemId],
-  }) satisfies PendingDecisionRecord);
+  const generatedPendingDecisions = evaluation.proposals.map((proposal, index) => {
+    const proposalSection = proposal.section as Exclude<keyof IntentIrDocument, "meta">;
+    const itemReference = buildIntentItemReference(proposalSection, proposal.itemId);
+    const itemLabel = resolveIntentItemDisplayName(document, proposalSection, proposal.itemId);
+    return {
+      id: `decision.proposal.${proposal.proposalId}`,
+      title: i18n.text({
+        en: itemLabel === itemReference
+          ? `Confirm structured change ${itemReference}`
+          : `Confirm structured change: ${itemLabel}`,
+        zh: itemLabel === itemReference
+          ? `确认结构化变更 ${itemReference}`
+          : `确认结构化变更：${itemLabel}`,
+      }),
+      status: "draft",
+      context: proposal.rationale,
+      options: buildProposalDecisionOptions(itemReference, locale),
+      recommendedOptionId: proposal.risk === "medium" ? "option.apply-proposal" : undefined,
+      linkedItems: [itemReference],
+    } satisfies PendingDecisionRecord;
+  });
 
   return {
     meta: buildArtifactMeta(current?.meta, {
@@ -643,8 +653,8 @@ function buildProposalDecisionOptions(itemId: string, locale?: string): Decision
       optionId: "option.apply-proposal",
       label: i18n.text({ en: "Apply this proposal", zh: "接受当前提案" }),
       description: i18n.text({
-        en: "Write the structured proposal into the next candidate state.",
-        zh: "将本轮结构化提案作为下一步写入候选。",
+        en: "Write the structured proposal into the next confirmed structured state.",
+        zh: "将本轮结构化提案写入下一版已确认的结构层状态。",
       }),
       impactScope: [itemId],
       recommended: true,

@@ -51,6 +51,10 @@ describe("workbench aggregation", () => {
     expect(Array.isArray(view.panels.decisionPanel.pendingEntries)).toBe(true);
     expect(view.panels.feedbackInbox.feedbackReport?.blockingItems.length).toBeGreaterThan(0);
     expect(view.panels.decisionPanel.decisionRecord?.pendingDecisions.length).toBeGreaterThan(0);
+    const acceptanceProposal = view.panels.decisionPanel.pendingEntries.find((entry) => entry.linkedItemId === "acceptance.agent-prompt-per-stage");
+    expect(acceptanceProposal).toBeDefined();
+    expect(acceptanceProposal?.title.includes("acceptance.")).toBe(false);
+    expect(acceptanceProposal?.summary.includes("结构层正式状态")).toBe(true);
     expect(view.panels.deliveryHandoff.pipelineStatus).toBe("blocked");
     expect(view.panels.deliveryHandoff.pendingHumanActions.length).toBeGreaterThan(0);
     expect(Array.isArray(view.nextActions)).toBe(true);

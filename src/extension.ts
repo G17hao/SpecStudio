@@ -8,7 +8,7 @@ import { loadFeedbackReport } from "./artifacts/loadFeedbackReport";
 import { loadCompilationSpec } from "./ir/loadCompilationSpec";
 import { DraftStage } from "./ir/draftModel";
 import { loadIntentIrDocument } from "./ir/loadIntentIr";
-import { IntentIrDocument, IntentIrItemDiff } from "./ir/model";
+import { IntentIrDocument, IntentIrFieldChange, IntentIrItemDiff } from "./ir/model";
 import { parseReadableDocument } from "./readable/parseReadable";
 import { runLocalDeliveryPipeline } from "./runtime/delivery";
 import { findNearestProjectRoot } from "./runtime/findProjectRoot";
@@ -18,6 +18,7 @@ import {
   GitDeliverySnapshot,
   writeGitDeliverySnapshot,
 } from "./runtime/gitDelivery";
+import { buildIntentItemReference } from "./runtime/itemReference";
 import {
   appendReviewHistoryEntry,
   ReviewHistoryEntry,
@@ -36,6 +37,7 @@ import {
   ReviewHistorySnapshot,
   summarizeReviewHistory,
 } from "./runtime/reviewWorkbench";
+import { SubmissionPendingEdit } from "./runtime/submissionEvaluator";
 import { buildIntentDiffSelectionKey, materializeReadableIntent, materializeSelectedIntentDiffs } from "./runtime/synchronizer";
 import { buildWorkbenchView, WorkbenchView } from "./runtime/workbench";
 import {
@@ -72,6 +74,7 @@ interface ReviewedDiffItem {
   item: IntentIrItemDiff;
   history: ReviewHistorySnapshot;
   selectionKey: string;
+  pendingEdit?: SubmissionPendingEdit;
 }
 
 interface ReviewedDecisionItem {
@@ -953,6 +956,9 @@ function buildWorkbenchRenderModel(
   reviewPreferences: ReviewPreferences,
 ): WorkbenchRenderModel {
   const reviewHistoryEntries = [...context.reviewHistoryEntries].sort((left, right) => right.timestamp.localeCompare(left.timestamp));
+  const pendingEditMap = new Map(
+    context.view.panels.submissionEvaluator.pendingEdits.map((item) => [item.editId, item]),
+  );
   const diffHistoryCache = new Map<string, ReviewHistorySnapshot>();
   const decisionHistoryCache = new Map<string, ReviewHistorySnapshot>();
   const feedbackHistoryCache = new Map<string, ReviewHistorySnapshot>();
@@ -1000,6 +1006,7 @@ function buildWorkbenchRenderModel(
     item,
     history: getDiffHistory(item),
     selectionKey: buildIntentDiffSelectionKey(item),
+    pendingEdit: pendingEditMap.get(buildIntentDiffSelectionKey(item)),
   }));
 
   const decisionItems = filterAndSortDecisionItems(
@@ -1705,17 +1712,21 @@ function renderGitDeliveryPanel(
 
 function renderDiffReviewCard(entry: ReviewedDiffItem, locale?: string): string {
   const i18n = createI18n(locale);
-  const { item, history } = entry;
-  const changeList = item.changes.slice(0, 4).map((change) => `<li>${escapeHtml(change.path)}: ${escapeHtml(change.reason ?? i18n.text({ en: "Field change", zh: "字段变化" }))}</li>`).join("");
+  const { item, history, pendingEdit } = entry;
+  const itemReference = buildIntentItemReference(item.section as IntentDiffSection, item.itemId);
+  const heading = pendingEdit?.title && pendingEdit.title !== item.itemId ? pendingEdit.title : itemReference;
+  const changeList = item.changes.slice(0, 4).map((change) => `<li>${escapeHtml(formatDiffChangeText(change, item, locale))}</li>`).join("");
   const applyLabel = item.requiresConfirmation
     ? i18n.text({ en: "Confirm and apply", zh: "确认并应用" })
     : i18n.text({ en: "Apply directly", zh: "直接应用" });
 
   return [
     '<article class="review-card">',
-    `<h3>${escapeHtml(item.section)}.${escapeHtml(item.itemId)}</h3>`,
+    `<div class="kicker">${escapeHtml(formatDiffSectionLabel(item.section as IntentDiffSection, locale))}</div>`,
+    `<h3>${escapeHtml(heading)}</h3>`,
+    `${heading !== itemReference ? `<div class="muted mono">${escapeHtml(itemReference)}</div>` : ""}`,
     `<div class="review-meta"><span class="risk risk-${escapeHtml(item.risk)}">${escapeHtml(i18n.risk(item.risk))}</span><span class="muted">${escapeHtml(i18n.diffAction(item.action))}</span>${item.requiresConfirmation ? `<span class="muted">${escapeHtml(i18n.text({ en: "Needs confirmation", zh: "需要确认" }))}</span>` : `<span class="muted">${escapeHtml(i18n.text({ en: "Low risk", zh: "低风险" }))}</span>`}${renderReviewHistoryMeta(history, locale)}</div>`,
-    `<div class="review-body">${escapeHtml(item.changes[0]?.reason ?? i18n.text({ en: "There is a diff between the readable document and the structured layer.", zh: "可读文档与结构层之间存在差异。" }))}</div>`,
+    `<div class="review-body">${escapeHtml(pendingEdit?.summary ?? formatDiffChangeText(item.changes[0], item, locale))}</div>`,
     `<ul class="detail-list">${changeList || `<li>${escapeHtml(i18n.text({ en: "There is no field-level change summary right now.", zh: "当前没有字段级变化摘要。" }))}</li>`}</ul>`,
     renderReviewHistoryTrail(history, locale),
     `<div class="button-row compact">${renderActionButton(applyLabel, "applyDiffItem", { section: String(item.section), itemId: item.itemId, action: item.action })}</div>`,
@@ -1784,6 +1795,166 @@ function renderReviewHistoryTrail(history: ReviewHistorySnapshot, locale?: strin
 
 function renderReviewHistoryEntry(entry: ReviewHistoryEntry, locale?: string): string {
   return `<li><strong>${escapeHtml(formatHistoryEntity(entry, locale))}</strong> · ${escapeHtml(formatReviewAction(entry.action, locale))} · ${escapeHtml(entry.summary)} <span class="muted">${escapeHtml(formatTimestamp(entry.timestamp, locale))}</span></li>`;
+}
+
+function formatDiffSectionLabel(section: IntentDiffSection, locale?: string): string {
+  const i18n = createI18n(locale);
+  switch (section) {
+    case "goals":
+      return i18n.text({ en: "Goals", zh: "项目目标" });
+    case "domainObjects":
+      return i18n.text({ en: "Domain Objects", zh: "领域对象" });
+    case "invariants":
+      return i18n.text({ en: "Invariants", zh: "关键不变量" });
+    case "behaviors":
+      return i18n.text({ en: "Behaviors", zh: "关键行为" });
+    case "constraints":
+      return i18n.text({ en: "Constraints", zh: "工程约束" });
+    case "interfaces":
+      return i18n.text({ en: "Interfaces", zh: "外部接口" });
+    case "acceptance":
+      return i18n.text({ en: "Acceptance", zh: "验收标准" });
+    case "decisions":
+      return i18n.text({ en: "Decisions", zh: "关键决策" });
+    case "openIssues":
+      return i18n.text({ en: "Open Issues", zh: "待确认问题" });
+    default:
+      return section;
+  }
+}
+
+function formatDiffChangeText(change: IntentIrFieldChange | undefined, item: IntentIrItemDiff, locale?: string): string {
+  const i18n = createI18n(locale);
+  if (!change) {
+    return i18n.text({ en: "There is a diff between the readable document and the structured layer.", zh: "可读文档与结构层之间存在差异。" });
+  }
+
+  const fieldLabel = formatDiffFieldLabel(change.path, item, locale);
+  const preview = formatDiffValueTransition(change.currentValue, change.proposedValue, locale);
+  if (preview) {
+    return `${fieldLabel}: ${preview}`;
+  }
+
+  if (change.currentValue === undefined) {
+    return i18n.text({ en: `Added ${fieldLabel}`, zh: `新增${fieldLabel}` });
+  }
+
+  if (change.proposedValue === undefined) {
+    return i18n.text({ en: `Removed ${fieldLabel}`, zh: `移除${fieldLabel}` });
+  }
+
+  return i18n.text({ en: `${fieldLabel} changed`, zh: `${fieldLabel}已更新` });
+}
+
+function formatDiffFieldLabel(path: string, item: IntentIrItemDiff, locale?: string): string {
+  const i18n = createI18n(locale);
+  const itemReference = buildIntentItemReference(item.section as IntentDiffSection, item.itemId);
+  const normalizedPath = collapseRepeatedSectionPrefix(path);
+  const fieldPath = normalizedPath.startsWith(`${itemReference}.`)
+    ? normalizedPath.slice(itemReference.length + 1)
+    : "";
+  const topLevelField = fieldPath.split(".")[0];
+
+  switch (topLevelField) {
+    case "title":
+      return i18n.text({ en: "Title", zh: "标题" });
+    case "name":
+      return i18n.text({ en: "Name", zh: "名称" });
+    case "description":
+      return i18n.text({ en: "Description", zh: "描述" });
+    case "method":
+      return i18n.text({ en: "Method", zh: "验证方法" });
+    case "expectedResult":
+      return i18n.text({ en: "Expected result", zh: "预期结果" });
+    case "linkedItems":
+      return i18n.text({ en: "Linked items", zh: "关联条目" });
+    case "status":
+      return i18n.text({ en: "Status", zh: "状态" });
+    case "confirmation":
+      return i18n.text({ en: "Confirmation", zh: "确认状态" });
+    case "flow":
+      return i18n.text({ en: "Flow", zh: "流程" });
+    case "failureMode":
+      return i18n.text({ en: "Failure mode", zh: "失败模式" });
+    case "rollback":
+      return i18n.text({ en: "Rollback", zh: "回滚策略" });
+    case "inputs":
+      return i18n.text({ en: "Inputs", zh: "输入" });
+    case "outputs":
+      return i18n.text({ en: "Outputs", zh: "输出" });
+    case "decision":
+      return i18n.text({ en: "Decision", zh: "决策结论" });
+    case "context":
+      return i18n.text({ en: "Context", zh: "上下文" });
+    case "tradeoffs":
+      return i18n.text({ en: "Tradeoffs", zh: "权衡项" });
+    case "verification":
+      return i18n.text({ en: "Verification", zh: "验证项" });
+    case "priority":
+      return i18n.text({ en: "Priority", zh: "优先级" });
+    case "threshold":
+      return i18n.text({ en: "Threshold", zh: "阈值" });
+    case "metric":
+      return i18n.text({ en: "Metric", zh: "指标" });
+    case "attributes":
+      return i18n.text({ en: "Attributes", zh: "属性" });
+    case "lifecycle":
+      return i18n.text({ en: "Lifecycle", zh: "生命周期" });
+    case "successCriteria":
+      return i18n.text({ en: "Success criteria", zh: "成功标准" });
+    default:
+      return fieldPath || i18n.text({ en: "Item content", zh: "条目内容" });
+  }
+}
+
+function formatDiffValueTransition(currentValue: unknown, proposedValue: unknown, locale?: string): string | undefined {
+  const i18n = createI18n(locale);
+  const currentPreview = formatDiffValuePreview(currentValue, locale);
+  const proposedPreview = formatDiffValuePreview(proposedValue, locale);
+
+  if (currentPreview && proposedPreview) {
+    return `${currentPreview} -> ${proposedPreview}`;
+  }
+
+  if (currentValue === undefined && proposedPreview) {
+    return i18n.text({ en: `set to ${proposedPreview}`, zh: `设为 ${proposedPreview}` });
+  }
+
+  if (proposedValue === undefined && currentPreview) {
+    return i18n.text({ en: `removed ${currentPreview}`, zh: `移除 ${currentPreview}` });
+  }
+
+  return undefined;
+}
+
+function formatDiffValuePreview(value: unknown, locale?: string): string | undefined {
+  const i18n = createI18n(locale);
+  if (typeof value === "string") {
+    return truncateDiffPreview(JSON.stringify(value.trim().replace(/\s+/g, " ")));
+  }
+
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+
+  if (Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string")) {
+    const preview = JSON.stringify(value);
+    return preview.length <= 72 ? preview : `${value.length}${i18n.text({ en: " item(s)", zh: " 项" })}`;
+  }
+
+  return undefined;
+}
+
+function truncateDiffPreview(value: string, maxLength = 72): string {
+  return value.length <= maxLength ? value : `${value.slice(0, maxLength - 3)}...`;
+}
+
+function collapseRepeatedSectionPrefix(path: string): string {
+  const segments = path.split(".");
+  if (segments.length >= 2 && segments[0] === segments[1]) {
+    return [segments[0], ...segments.slice(2)].join(".");
+  }
+  return path;
 }
 
 function formatHistoryEntity(entry: ReviewHistoryEntry, locale?: string): string {

@@ -40,6 +40,10 @@ describe("local delivery pipeline", () => {
     expect(result.feedbackReport.evidence.length).toBeGreaterThan(0);
     expect(result.feedbackReport.suggestedRoutes.length).toBeGreaterThan(0);
     expect(result.decisionRecord.pendingDecisions.length).toBeGreaterThan(0);
+    const acceptanceDecision = result.decisionRecord.pendingDecisions.find((item) => item.linkedItems?.includes("acceptance.agent-prompt-per-stage"));
+    expect(acceptanceDecision).toBeDefined();
+    expect(acceptanceDecision?.title.startsWith("Confirm structured change")).toBe(true);
+    expect(acceptanceDecision?.title.includes("acceptance.acceptance")).toBe(false);
     expect(result.handoff.nextRoute).toBe("decision-panel");
     expect(result.handoff.pendingHumanActions.length).toBeGreaterThan(0);
     expect(result.stages.some((stage) => stage.name === "update-artifacts")).toBe(true);

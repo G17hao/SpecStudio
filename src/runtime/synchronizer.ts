@@ -28,6 +28,7 @@ import {
   ValidationReport,
 } from "../ir/model";
 import { validateIntentIr } from "../ir/validateIntentIr";
+import { buildIntentFieldReference, buildIntentItemReference, resolveIntentItemDisplayName } from "./itemReference";
 
 type SectionKey = Exclude<keyof IntentIrDocument, "meta">;
 
@@ -53,6 +54,41 @@ const SECTION_TITLE_MAP: Partial<Record<SectionKey, string>> = {
   acceptance: "验收标准",
   decisions: "关键决策",
   openIssues: "待确认问题",
+};
+
+const FIELD_CHANGE_LABELS: Record<string, string> = {
+  title: "标题",
+  name: "名称",
+  description: "描述",
+  status: "状态",
+  confirmation: "确认状态",
+  method: "验证方法",
+  expectedResult: "预期结果",
+  linkedItems: "关联条目",
+  priority: "优先级",
+  metric: "指标",
+  threshold: "阈值",
+  verification: "验证项",
+  successCriteria: "成功标准",
+  assumptions: "前提假设",
+  kind: "类型",
+  attributes: "属性",
+  lifecycle: "生命周期",
+  trigger: "触发条件",
+  flow: "流程",
+  failureMode: "失败模式",
+  rollback: "回滚策略",
+  contract: "契约",
+  inputs: "输入",
+  outputs: "输出",
+  versioning: "版本策略",
+  compatibility: "兼容性",
+  context: "上下文",
+  decision: "决策结论",
+  tradeoffs: "权衡项",
+  owner: "负责人",
+  neededInput: "所需输入",
+  recommendation: "建议处理方式",
 };
 
 const AGENT_ID_MAP: Record<string, string> = {
@@ -128,7 +164,7 @@ export function buildProposalReportFromReadable(readable: ReadableDocument, curr
   const diffReport = diffIntentIrDocuments(current, proposedDocument);
   const proposals = diffReport.items
     .filter((item) => item.requiresConfirmation)
-    .map((item, index) => buildProposal(item, index));
+    .map((item, index) => buildProposal(item, index, proposedDocument));
 
   return {
     proposedDocument,
@@ -168,7 +204,7 @@ export function materializeReadableIntent(
 export function buildIntentDiffSelectionKey(
   item: Pick<IntentIrItemDiff, "section" | "itemId" | "action">,
 ): string {
-  return `${String(item.section)}.${item.itemId}.${item.action}`;
+  return `${buildIntentItemReference(item.section as SectionKey, item.itemId)}.${item.action}`;
 }
 
 export function materializeSelectedIntentDiffs(
@@ -292,13 +328,14 @@ export function diffIntentIrDocuments(current: IntentIrDocument | undefined, pro
         continue;
       }
 
+      const itemReference = buildIntentItemReference(section, itemId);
       const changes: IntentIrFieldChange[] = [
         {
-          path: `${section}.${itemId}`,
+          path: itemReference,
           currentValue: currentItem,
           proposedValue: undefined,
-          risk: classifyRisk(section, "delete", `${section}.${itemId}`),
-          reason: `可读文档中已不存在 ${itemId}`,
+          risk: classifyRisk(section, "delete", itemReference),
+          reason: "条目已从可读文档中移除",
           requiresConfirmation: true,
         },
       ];
@@ -907,7 +944,7 @@ function diffItemFields(section: SectionKey, current: IntentIrCommonItem, propos
       continue;
     }
 
-    changes.push(makeFieldChange(section, `${section}.${current.id}.${key}`, currentValue, proposedValue));
+    changes.push(makeFieldChange(section, buildIntentFieldReference(section, current.id, key), currentValue, proposedValue));
   }
 
   for (const key of proposedKeys) {
@@ -915,14 +952,14 @@ function diffItemFields(section: SectionKey, current: IntentIrCommonItem, propos
       continue;
     }
 
-    changes.push(makeFieldChange(section, `${section}.${proposed.id}.${key}`, undefined, proposedRecord[key]));
+    changes.push(makeFieldChange(section, buildIntentFieldReference(section, proposed.id, key), undefined, proposedRecord[key]));
   }
 
   return changes;
 }
 
 function makeCreateDiff(section: SectionKey, item: IntentIrCommonItem): IntentIrItemDiff {
-  const change = makeFieldChange(section, `${section}.${item.id}`, undefined, item, "可读文档新增了该条目");
+  const change = makeFieldChange(section, buildIntentItemReference(section, item.id), undefined, item, "新增条目");
   return {
     section,
     itemId: item.id,
@@ -946,9 +983,20 @@ function makeFieldChange(
     currentValue,
     proposedValue,
     risk,
-    reason: explicitReason ?? `字段 ${path} 发生变化`,
+    reason: explicitReason ?? describeFieldChange(path),
     requiresConfirmation: risk !== "low",
   };
+}
+
+function describeFieldChange(path: string): string {
+  const fieldName = path.split(".").pop();
+  if (!fieldName) {
+    return `字段 ${path} 发生变化`;
+  }
+
+  return FIELD_CHANGE_LABELS[fieldName]
+    ? `${FIELD_CHANGE_LABELS[fieldName]}发生变化`
+    : `字段 ${path} 发生变化`;
 }
 
 function classifyRisk(section: SectionKey, action: "create" | "update" | "delete", path: string): DiffRiskLevel {
@@ -993,15 +1041,30 @@ function buildDiffReport(items: IntentIrItemDiff[]): IntentIrDiffReport {
   };
 }
 
-function buildProposal(item: IntentIrItemDiff, index: number): IntentIrProposal {
+function buildProposal(item: IntentIrItemDiff, index: number, document: IntentIrDocument): IntentIrProposal {
+  const itemReference = buildIntentItemReference(item.section as SectionKey, item.itemId);
+  const itemLabel = resolveIntentItemDisplayName(document, item.section as SectionKey, item.itemId);
   return {
     proposalId: `proposal.${index + 1}.${item.itemId}`,
     itemId: item.itemId,
     section: item.section,
-    rationale: `${item.section}.${item.itemId} 包含 ${item.risk} 风险变更，需要人工确认后再写入 canonical state。`,
+    rationale: itemLabel === itemReference
+      ? `${itemReference} 包含${formatRiskLabel(item.risk)}风险变更，需要人工确认后再写入结构层正式状态。`
+      : `${itemLabel}（${itemReference}）包含${formatRiskLabel(item.risk)}风险变更，需要人工确认后再写入结构层正式状态。`,
     risk: item.risk,
     requiresConfirmation: item.requiresConfirmation,
   };
+}
+
+function formatRiskLabel(risk: DiffRiskLevel): string {
+  switch (risk) {
+    case "high":
+      return "高";
+    case "medium":
+      return "中";
+    default:
+      return "低";
+  }
 }
 
 function applySelectedChanges(

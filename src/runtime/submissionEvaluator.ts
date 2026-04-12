@@ -18,6 +18,7 @@ import { validateIntentIr } from "../ir/validateIntentIr";
 import { ReadableDocument } from "../types";
 import { evaluateConfidence } from "./confidenceEvaluator";
 import { generatePendingQuestions } from "./draftManager";
+import { buildIntentItemReference } from "./itemReference";
 import { buildProposalReportFromReadable } from "./synchronizer";
 
 type SectionKey = Exclude<keyof IntentIrDocument, "meta">;
@@ -246,7 +247,7 @@ function buildPendingEdit(
   const summaries = Array.from(new Set(item.changes.map((change) => change.reason).filter(Boolean))).slice(0, 2);
 
   return {
-    editId: `${section}.${item.itemId}.${item.action}`,
+    editId: `${buildIntentItemReference(section, item.itemId)}.${item.action}`,
     section,
     itemId: item.itemId,
     action: item.action,
