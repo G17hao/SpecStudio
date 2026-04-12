@@ -32,6 +32,7 @@ describe("local delivery pipeline", () => {
       stage: "draft",
       readablePath,
       structuredPath,
+      locale: "en",
     });
 
     expect(result.pipelineStatus).toBe("proposal-required");

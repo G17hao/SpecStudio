@@ -146,7 +146,7 @@ export function materializeReadableIntent(
   const proposalReport = buildProposalReportFromReadable(readable, current);
   const outputDocument = options?.applyHighRisk
     ? proposalReport.proposedDocument
-    : applyLowRiskChanges(current, proposalReport.proposedDocument, proposalReport.diffReport);
+    : applySelectedChanges(current, proposalReport.proposedDocument, proposalReport.diffReport, (item) => !item.requiresConfirmation);
   const appliedDiff = filterDiffReport(proposalReport.diffReport, (item) => options?.applyHighRisk || !item.requiresConfirmation);
   const skippedDiff = filterDiffReport(proposalReport.diffReport, (item) => !options?.applyHighRisk && item.requiresConfirmation);
   const validation = validateIntentIr(outputDocument);
@@ -161,6 +161,45 @@ export function materializeReadableIntent(
     appliedDiff,
     skippedDiff,
     outputPath: options?.outputPath ? path.resolve(process.cwd(), options.outputPath) : undefined,
+    validation,
+  };
+}
+
+export function buildIntentDiffSelectionKey(
+  item: Pick<IntentIrItemDiff, "section" | "itemId" | "action">,
+): string {
+  return `${String(item.section)}.${item.itemId}.${item.action}`;
+}
+
+export function materializeSelectedIntentDiffs(
+  readable: ReadableDocument,
+  current: IntentIrDocument | undefined,
+  options: {
+    selectedDiffs: Array<Pick<IntentIrItemDiff, "section" | "itemId" | "action">>;
+    outputPath?: string;
+    writeIfInvalid?: boolean;
+  },
+): MaterializeResult {
+  const proposalReport = buildProposalReportFromReadable(readable, current);
+  const selectedKeys = new Set(options.selectedDiffs.map((item) => buildIntentDiffSelectionKey(item)));
+  const outputDocument = applySelectedChanges(current, proposalReport.proposedDocument, proposalReport.diffReport, (item) =>
+    selectedKeys.has(buildIntentDiffSelectionKey(item))
+  );
+  const appliedDiff = filterDiffReport(proposalReport.diffReport, (item) => selectedKeys.has(buildIntentDiffSelectionKey(item)));
+  const skippedDiff = filterDiffReport(proposalReport.diffReport, (item) => !selectedKeys.has(buildIntentDiffSelectionKey(item)));
+  const validation = validateIntentIr(outputDocument);
+  const shouldWrite = Boolean(options.outputPath) && (options.writeIfInvalid === true || validation.ok);
+
+  if (shouldWrite && options.outputPath) {
+    const absoluteOutputPath = path.resolve(process.cwd(), options.outputPath);
+    writeFileSync(absoluteOutputPath, `${dumpIntentIrDocument(outputDocument)}\n`, "utf8");
+  }
+
+  return {
+    outputDocument,
+    appliedDiff,
+    skippedDiff,
+    outputPath: shouldWrite && options.outputPath ? path.resolve(process.cwd(), options.outputPath) : undefined,
     validation,
   };
 }
@@ -965,27 +1004,24 @@ function buildProposal(item: IntentIrItemDiff, index: number): IntentIrProposal 
   };
 }
 
-function applyLowRiskChanges(
+function applySelectedChanges(
   current: IntentIrDocument | undefined,
   proposed: IntentIrDocument,
   diffReport: IntentIrDiffReport,
+  predicate: (item: IntentIrItemDiff) => boolean,
 ): IntentIrDocument {
-  if (!current) {
-    return proposed;
-  }
-
-  const next = cloneDocument(current);
+  const next = cloneDocument(current ?? createEmptyDocument());
 
   for (const section of SECTION_KEYS) {
     const proposedMap = new Map(proposed[section].map((item) => [item.id, item]));
     const currentItems = next[section];
-    const lowRiskDiffs = diffReport.items.filter((item) => item.section === section && !item.requiresConfirmation);
+    const selectedDiffs = diffReport.items.filter((item) => item.section === section && predicate(item));
 
     const updatedItems = currentItems
-      .filter((item) => !lowRiskDiffs.some((diff) => diff.action === "delete" && diff.itemId === item.id))
+      .filter((item) => !selectedDiffs.some((diff) => diff.action === "delete" && diff.itemId === item.id))
       .map((item) => proposedMap.get(item.id) ?? item);
 
-    const createdItems = lowRiskDiffs
+    const createdItems = selectedDiffs
       .filter((item) => item.action === "create")
       .map((item) => proposedMap.get(item.itemId))
       .filter((item): item is NonNullable<typeof item> => Boolean(item));

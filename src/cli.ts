@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadDecisionRecord } from "./artifacts/loadDecisionRecord";
 import { loadFeedbackReport } from "./artifacts/loadFeedbackReport";
+import { createI18n } from "./i18n";
 import { summarizeDecisionRecord } from "./artifacts/summarizeDecisionRecord";
 import { summarizeFeedbackReport } from "./artifacts/summarizeFeedbackReport";
 import { validateDecisionRecord } from "./artifacts/validateDecisionRecord";
@@ -34,6 +35,9 @@ import { buildWorkbenchView } from "./runtime/workbench";
 
 process.stdout.on("error", handleBrokenPipe);
 process.stderr.on("error", handleBrokenPipe);
+
+const CLI_I18N = createI18n();
+const CLI_LOCALE = CLI_I18N.locale;
 
 function main(): void {
   const args = process.argv.slice(2);
@@ -106,7 +110,10 @@ function main(): void {
       runWorkbench(args.slice(1));
       return;
     default:
-      console.error(`Unsupported command: ${command}`);
+      console.error(CLI_I18N.text({
+        en: `Unsupported command: ${command}`,
+        zh: `不支持的命令：${command}`,
+      }));
       printHelp();
       process.exitCode = 1;
       return;
@@ -119,7 +126,7 @@ function runParse(args: string[]): void {
   const outPath = outIndex >= 0 ? args[outIndex + 1] : undefined;
 
   if (!targetPath) {
-    console.error("Missing readable markdown path.");
+    console.error(CLI_I18N.text({ en: "Missing readable markdown path.", zh: "缺少需求 Markdown 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -133,7 +140,10 @@ function runParse(args: string[]): void {
   if (outPath) {
     const absoluteOutPath = path.resolve(process.cwd(), outPath);
     writeFileSync(absoluteOutPath, `${output}\n`, "utf8");
-    console.error(`Wrote parsed output to ${absoluteOutPath}`);
+    console.error(CLI_I18N.text({
+      en: `Wrote parsed output to ${absoluteOutPath}`,
+      zh: `已将解析结果写入 ${absoluteOutPath}`,
+    }));
     return;
   }
 
@@ -143,7 +153,7 @@ function runParse(args: string[]): void {
 function runValidateIr(args: string[]): void {
   const targetPath = args.find((arg) => !arg.startsWith("--"));
   if (!targetPath) {
-    console.error("Missing YAML IR path.");
+    console.error(CLI_I18N.text({ en: "Missing YAML IR path.", zh: "缺少 YAML IR 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -160,7 +170,7 @@ function runValidateIr(args: string[]): void {
 function runInspectIr(args: string[]): void {
   const targetPath = args.find((arg) => !arg.startsWith("--"));
   if (!targetPath) {
-    console.error("Missing YAML IR path.");
+    console.error(CLI_I18N.text({ en: "Missing YAML IR path.", zh: "缺少 YAML IR 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -174,7 +184,7 @@ function runInspectIr(args: string[]): void {
 function runValidateFeedback(args: string[]): void {
   const targetPath = args.find((arg) => !arg.startsWith("--"));
   if (!targetPath) {
-    console.error("Missing feedback YAML path.");
+    console.error(CLI_I18N.text({ en: "Missing feedback YAML path.", zh: "缺少 feedback YAML 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -191,7 +201,7 @@ function runValidateFeedback(args: string[]): void {
 function runInspectFeedback(args: string[]): void {
   const targetPath = args.find((arg) => !arg.startsWith("--"));
   if (!targetPath) {
-    console.error("Missing feedback YAML path.");
+    console.error(CLI_I18N.text({ en: "Missing feedback YAML path.", zh: "缺少 feedback YAML 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -205,7 +215,7 @@ function runInspectFeedback(args: string[]): void {
 function runValidateDecision(args: string[]): void {
   const targetPath = args.find((arg) => !arg.startsWith("--"));
   if (!targetPath) {
-    console.error("Missing decision YAML path.");
+    console.error(CLI_I18N.text({ en: "Missing decision YAML path.", zh: "缺少 decision YAML 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -222,7 +232,7 @@ function runValidateDecision(args: string[]): void {
 function runInspectDecision(args: string[]): void {
   const targetPath = args.find((arg) => !arg.startsWith("--"));
   if (!targetPath) {
-    console.error("Missing decision YAML path.");
+    console.error(CLI_I18N.text({ en: "Missing decision YAML path.", zh: "缺少 decision YAML 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -240,7 +250,7 @@ function runOrchestrate(args: string[]): void {
   const highRisk = args.includes("--high-risk");
 
   if (!targetPath) {
-    console.error("Missing YAML IR path.");
+    console.error(CLI_I18N.text({ en: "Missing YAML IR path.", zh: "缺少 YAML IR 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -268,7 +278,7 @@ function runPlanDelivery(args: string[]): void {
   const changedDoc = readOption(args, "--doc") ?? "docs/examples/intent-ir-project-readable.sample.md";
 
   if (!targetPath) {
-    console.error("Missing YAML IR path.");
+    console.error(CLI_I18N.text({ en: "Missing YAML IR path.", zh: "缺少 YAML IR 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -282,7 +292,7 @@ function runPlanDelivery(args: string[]): void {
     previousStructuredStateRef: `${intentCommitRef}^`,
   };
 
-  const plan = planGitDrivenDelivery(document, request);
+  const plan = planGitDrivenDelivery(document, request, { locale: CLI_LOCALE });
   process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
 }
 
@@ -305,7 +315,10 @@ function runSubmit(args: string[]): void {
   const executeGenerate = args.includes("--execute-generate");
 
   if (!readablePath || !structuredPath) {
-    console.error("Missing readable markdown path or YAML IR path.");
+    console.error(CLI_I18N.text({
+      en: "Missing readable markdown path or YAML IR path.",
+      zh: "缺少需求 Markdown 路径或 YAML IR 路径。",
+    }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -337,6 +350,7 @@ function runSubmit(args: string[]): void {
     compilationSpec,
     generationOutRoot,
     executeGenerate,
+    locale: CLI_LOCALE,
   });
 
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -351,7 +365,10 @@ function runPropose(args: string[]): void {
   const structuredPath = args[1];
 
   if (!readablePath || !structuredPath) {
-    console.error("Missing readable markdown path or YAML IR path.");
+    console.error(CLI_I18N.text({
+      en: "Missing readable markdown path or YAML IR path.",
+      zh: "缺少需求 Markdown 路径或 YAML IR 路径。",
+    }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -368,7 +385,10 @@ function runDiff(args: string[]): void {
   const structuredPath = args[1];
 
   if (!readablePath || !structuredPath) {
-    console.error("Missing readable markdown path or YAML IR path.");
+    console.error(CLI_I18N.text({
+      en: "Missing readable markdown path or YAML IR path.",
+      zh: "缺少需求 Markdown 路径或 YAML IR 路径。",
+    }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -389,7 +409,10 @@ function runMaterialize(args: string[]): void {
   const printYaml = args.includes("--print-yaml");
 
   if (!readablePath || !structuredPath) {
-    console.error("Missing readable markdown path or YAML IR path.");
+    console.error(CLI_I18N.text({
+      en: "Missing readable markdown path or YAML IR path.",
+      zh: "缺少需求 Markdown 路径或 YAML IR 路径。",
+    }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -417,7 +440,10 @@ function runSync(args: string[]): void {
   const applyHighRisk = args.includes("--apply-high-risk");
 
   if (!readablePath || !structuredPath) {
-    console.error("Missing readable markdown path or YAML IR path.");
+    console.error(CLI_I18N.text({
+      en: "Missing readable markdown path or YAML IR path.",
+      zh: "缺少需求 Markdown 路径或 YAML IR 路径。",
+    }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -439,7 +465,7 @@ function runExportReadable(args: string[]): void {
   const title = readOption(args, "--title");
 
   if (!targetPath) {
-    console.error("Missing YAML IR path.");
+    console.error(CLI_I18N.text({ en: "Missing YAML IR path.", zh: "缺少 YAML IR 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -464,7 +490,10 @@ function runGenerate(args: string[]): void {
   const decisionPath = readOption(args, "--decision");
 
   if (!targetPath || !compilationPath) {
-    console.error("Missing YAML IR path or compilation spec path.");
+    console.error(CLI_I18N.text({
+      en: "Missing YAML IR path or compilation spec path.",
+      zh: "缺少 YAML IR 路径或 compilation spec 路径。",
+    }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -489,7 +518,7 @@ function runEvaluate(args: string[]): void {
   const interactive = args.includes("--interactive");
 
   if (!targetPath) {
-    console.error("Missing YAML IR path.");
+    console.error(CLI_I18N.text({ en: "Missing YAML IR path.", zh: "缺少 YAML IR 路径。" }));
     printHelp();
     process.exitCode = 1;
     return;
@@ -526,7 +555,10 @@ function runEvaluateSubmission(args: string[]): void {
   const modeArg = readOption(args, "--mode") as SubmissionMode | undefined;
 
   if (!readablePath || !structuredPath) {
-    console.error("Missing readable markdown path or YAML IR path.");
+    console.error(CLI_I18N.text({
+      en: "Missing readable markdown path or YAML IR path.",
+      zh: "缺少需求 Markdown 路径或 YAML IR 路径。",
+    }));
     process.exitCode = 1;
     return;
   }
@@ -546,6 +578,7 @@ function runEvaluateSubmission(args: string[]): void {
     mode: modeArg,
     feedbackReport,
     decisionRecord,
+    locale: CLI_LOCALE,
   });
 
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -558,7 +591,10 @@ function runEvaluateSubmission(args: string[]): void {
 function runDraft(args: string[]): void {
   const subcommand = args[0];
   if (!subcommand) {
-    console.error("Missing draft subcommand. Use: init, status, prompt, advance");
+    console.error(CLI_I18N.text({
+      en: "Missing draft subcommand. Use: init, status, prompt, advance",
+      zh: "缺少 draft 子命令。可用值：init、status、prompt、advance",
+    }));
     process.exitCode = 1;
     return;
   }
@@ -577,7 +613,10 @@ function runDraft(args: string[]): void {
       runDraftAdvance(args.slice(1));
       return;
     default:
-      console.error(`Unknown draft subcommand: ${subcommand}`);
+      console.error(CLI_I18N.text({
+        en: `Unknown draft subcommand: ${subcommand}`,
+        zh: `未知的 draft 子命令：${subcommand}`,
+      }));
       process.exitCode = 1;
   }
 }
@@ -593,7 +632,7 @@ function runDraftStatus(args: string[]): void {
   const stageArg = readOption(args, "--stage") as DraftStage | undefined;
 
   if (!targetPath) {
-    console.error("Missing YAML IR path.");
+    console.error(CLI_I18N.text({ en: "Missing YAML IR path.", zh: "缺少 YAML IR 路径。" }));
     process.exitCode = 1;
     return;
   }
@@ -633,7 +672,7 @@ function runDraftAdvance(args: string[]): void {
   const stageArg = readOption(args, "--stage") as DraftStage | undefined;
 
   if (!targetPath) {
-    console.error("Missing YAML IR path.");
+    console.error(CLI_I18N.text({ en: "Missing YAML IR path.", zh: "缺少 YAML IR 路径。" }));
     process.exitCode = 1;
     return;
   }
@@ -661,7 +700,10 @@ function runWorkbench(args: string[]): void {
   const handoffPath = readOption(args, "--handoff");
 
   if (!readablePath || !structuredPath) {
-    console.error("Missing readable markdown path or YAML IR path.");
+    console.error(CLI_I18N.text({
+      en: "Missing readable markdown path or YAML IR path.",
+      zh: "缺少需求 Markdown 路径或 YAML IR 路径。",
+    }));
     process.exitCode = 1;
     return;
   }
@@ -688,6 +730,7 @@ function runWorkbench(args: string[]): void {
     handoffPath: availableHandoffPath,
     feedbackReport,
     decisionRecord,
+    locale: CLI_LOCALE,
   });
 
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -725,10 +768,10 @@ function findPositionalArg(args: string[]): string | undefined {
 
 function printHelp(): void {
   const lines = [
-    "SpecStudio CLI prototype",
-    "Primary command: specstudio (legacy alias: intent)",
+    CLI_I18N.text({ en: "SpecStudio CLI prototype", zh: "SpecStudio CLI 原型" }),
+    CLI_I18N.text({ en: "Primary command: specstudio (legacy alias: intent)", zh: "主命令：specstudio（兼容旧别名：intent）" }),
     "",
-    "Usage:",
+    CLI_I18N.text({ en: "Usage:", zh: "用法：" }),
     "  specstudio parse <readable-markdown-path> [--out <json-path>]",
     "  specstudio validate-ir <yaml-path>",
     "  specstudio inspect-ir <yaml-path>",
@@ -753,7 +796,7 @@ function printHelp(): void {
     "  specstudio draft prompt [yaml-path] [--stage <sketch|outline|draft|review|final>]",
     "  specstudio draft advance <yaml-path> [--stage <current-stage>]",
     "",
-    "Examples:",
+    CLI_I18N.text({ en: "Examples:", zh: "示例：" }),
     "  npm run parse -- docs/examples/intent-ir-project-readable.sample.md",
     "  npm run parse -- docs/examples/intent-ir-project-readable.sample.md --out build/parsed.json",
     "  npm run validate:ir -- schemas/examples/intent-ir-project.sample.yaml",

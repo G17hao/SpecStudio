@@ -37,6 +37,7 @@ describe("workbench aggregation", () => {
       structuredPath,
       feedbackReport,
       decisionRecord,
+      locale: "en",
     });
 
     expect(view.metadata.stage).toBe("draft");
@@ -70,6 +71,7 @@ describe("workbench aggregation", () => {
     const view = buildWorkbenchView(readable, current, {
       stage: "draft",
       feedbackReport: resolvedFeedbackReport,
+      locale: "en",
     });
 
     expect(view.panels.feedbackInbox.totalOpenIssues).toBe(0);

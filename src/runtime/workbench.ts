@@ -4,6 +4,7 @@ import {
   ExecutionPlan,
   InteractiveExecutionView,
 } from "../ir/confidenceModel";
+import { createI18n } from "../i18n";
 import {
   DecisionRecordDocument,
   FeedbackBlockingItem,
@@ -122,8 +123,10 @@ export function buildWorkbenchView(
     handoffPath?: string;
     feedbackReport?: ImplementationFeedbackReport;
     decisionRecord?: DecisionRecordDocument;
+    locale?: string;
   },
 ): WorkbenchView {
+  const i18n = createI18n(options?.locale);
   const stage = normalizeStage(options?.stage);
   const thresholds = options?.thresholds ?? DEFAULT_CONFIDENCE_THRESHOLDS;
   const proposalReport = buildProposalReportFromReadable(readable, current);
@@ -153,6 +156,7 @@ export function buildWorkbenchView(
     blockingOpenIssues,
     feedbackBlockingItems,
     pendingDecisionRecords,
+    options?.locale,
   );
   const submissionEvaluator = evaluateSubmission(readable, current, {
     stage,
@@ -162,6 +166,7 @@ export function buildWorkbenchView(
     proposalReport,
     confidencePlan: plan,
     pendingQuestions,
+    locale: options?.locale,
   });
   const deliveryPipelineStatus = resolveDeliveryPipelineStatus({
     evaluation: submissionEvaluator,
@@ -176,6 +181,7 @@ export function buildWorkbenchView(
     feedbackOutputPath: options?.feedbackPath,
     decisionOutputPath: options?.decisionPath,
     handoffPath: options?.handoffPath,
+    locale: options?.locale,
   });
 
   return {
@@ -247,6 +253,7 @@ export function buildWorkbenchView(
         feedbackBlockingItemCount: feedbackBlockingItems.length,
         pendingDecisionRecordCount: pendingDecisionRecords.length,
         transitionCheck,
+        locale: options?.locale,
       }),
     ),
   };
@@ -266,7 +273,9 @@ function buildPendingEntries(
   blockingOpenIssues: OpenIssue[],
   feedbackBlockingItems: ImplementationFeedbackReport["blockingItems"],
   pendingDecisionRecords: DecisionRecordDocument["pendingDecisions"],
+  locale?: string,
 ): PendingDecisionEntry[] {
+  const i18n = createI18n(locale);
   return [
     ...proposals.map((proposal) => ({
       entryId: proposal.proposalId,
@@ -280,7 +289,7 @@ function buildPendingEntries(
       entryId: item.id,
       source: "decision-item" as const,
       title: item.title ?? item.id,
-      summary: item.decision ?? item.description ?? "待确认决策",
+      summary: item.decision ?? item.description ?? i18n.text({ en: "Decision pending confirmation", zh: "待确认决策" }),
       risk: "medium" as DiffRiskLevel,
       linkedItemId: item.id,
     })),
@@ -288,7 +297,9 @@ function buildPendingEntries(
       entryId: item.id,
       source: "blocking-open-issue" as const,
       title: item.title ?? item.id,
-      summary: item.recommendation?.join("；") ?? item.description ?? "存在阻塞问题，等待决策",
+      summary: item.recommendation?.join(i18n.text({ en: "; ", zh: "；" }))
+        ?? item.description
+        ?? i18n.text({ en: "There is a blocking issue waiting for a decision", zh: "存在阻塞问题，等待决策" }),
       risk: "high" as DiffRiskLevel,
       linkedItemId: item.id,
     })),
@@ -319,42 +330,68 @@ function buildNextActions(input: {
   feedbackBlockingItemCount: number;
   pendingDecisionRecordCount: number;
   transitionCheck: StageTransitionCheck;
+  locale?: string;
 }): string[] {
+  const i18n = createI18n(input.locale);
   const actions: string[] = [];
   const blockingQuestionCount = input.pendingQuestions.filter((question) => question.priority === "blocking").length;
 
   if (blockingQuestionCount > 0) {
-    actions.push(`先回答 ${blockingQuestionCount} 个阻塞性问题，再继续推进当前草案阶段。`);
+    actions.push(i18n.text({
+      en: `Answer ${blockingQuestionCount} blocking question(s) before moving the current draft stage forward.`,
+      zh: `先回答 ${blockingQuestionCount} 个阻塞性问题，再继续推进当前草案阶段。`,
+    }));
   }
 
   if (input.confirmationRequiredCount > 0) {
-    actions.push(`审查 ${input.confirmationRequiredCount} 项需要确认的结构化变更。`);
+    actions.push(i18n.text({
+      en: `Review ${input.confirmationRequiredCount} structured change(s) that require confirmation.`,
+      zh: `审查 ${input.confirmationRequiredCount} 项需要确认的结构化变更。`,
+    }));
   }
 
   if (input.unsupportedReadableBlocks.length > 0) {
-    actions.push(`处理 ${input.unsupportedReadableBlocks.length} 个尚未映射到结构层的可读块。`);
+    actions.push(i18n.text({
+      en: `Handle ${input.unsupportedReadableBlocks.length} readable block(s) that are still unmapped to the structured layer.`,
+      zh: `处理 ${input.unsupportedReadableBlocks.length} 个尚未映射到结构层的可读块。`,
+    }));
   }
 
   if (input.blockingOpenIssueCount > 0) {
-    actions.push(`查看反馈收件箱中的 ${input.blockingOpenIssueCount} 个阻塞项，并决定是改需求还是改实现策略。`);
+    actions.push(i18n.text({
+      en: `Review ${input.blockingOpenIssueCount} blocker(s) in the feedback inbox and decide whether to change the requirement or implementation strategy.`,
+      zh: `查看反馈收件箱中的 ${input.blockingOpenIssueCount} 个阻塞项，并决定是改需求还是改实现策略。`,
+    }));
   }
 
   if (input.feedbackBlockingItemCount > 0) {
-    actions.push(`处理反馈报告中的 ${input.feedbackBlockingItemCount} 个后端阻塞项。`);
+    actions.push(i18n.text({
+      en: `Handle ${input.feedbackBlockingItemCount} backend blocker(s) listed in the feedback report.`,
+      zh: `处理反馈报告中的 ${input.feedbackBlockingItemCount} 个后端阻塞项。`,
+    }));
   }
 
   if (input.pendingDecisionRecordCount > 0) {
-    actions.push(`在决策面板中审查 ${input.pendingDecisionRecordCount} 个待决策事项。`);
+    actions.push(i18n.text({
+      en: `Review ${input.pendingDecisionRecordCount} pending decision item(s) in the decision panel.`,
+      zh: `在决策面板中审查 ${input.pendingDecisionRecordCount} 个待决策事项。`,
+    }));
   }
 
   if (input.transitionCheck.canAdvance && input.transitionCheck.nextStage) {
-    actions.push(`当前内容已满足推进条件，可以从 ${input.transitionCheck.currentStage} 进入 ${input.transitionCheck.nextStage}。`);
+    actions.push(i18n.text({
+      en: `The current content meets the advance criteria and can move from ${i18n.draftStage(input.transitionCheck.currentStage)} to ${i18n.draftStage(input.transitionCheck.nextStage)}.`,
+      zh: `当前内容已满足推进条件，可以从 ${i18n.draftStage(input.transitionCheck.currentStage)} 进入 ${i18n.draftStage(input.transitionCheck.nextStage)}。`,
+    }));
   } else {
     actions.push(...input.transitionCheck.recommendations);
   }
 
   if (actions.length === 0) {
-    actions.push("当前没有阻塞项，可以继续编辑、提交审查或进入下一阶段。");
+    actions.push(i18n.text({
+      en: "There are no blockers right now. Continue editing, submit the review, or move to the next stage.",
+      zh: "当前没有阻塞项，可以继续编辑、提交审查或进入下一阶段。",
+    }));
   }
 
   return actions;

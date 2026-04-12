@@ -7,7 +7,15 @@ import { IntentIrDocument } from "../src/ir/model";
 import { validateIntentIr } from "../src/ir/validateIntentIr";
 import { loadIntentIrDocument } from "../src/ir/loadIntentIr";
 import { parseReadableDocument } from "../src/readable/parseReadable";
-import { buildProposalReportFromReadable, dumpIntentIrDocument, exportReadableIntent, materializeReadableIntent, syncReadableIntent } from "../src/runtime/synchronizer";
+import {
+  buildIntentDiffSelectionKey,
+  buildProposalReportFromReadable,
+  dumpIntentIrDocument,
+  exportReadableIntent,
+  materializeReadableIntent,
+  materializeSelectedIntentDiffs,
+  syncReadableIntent,
+} from "../src/runtime/synchronizer";
 import { buildWorkbenchView } from "../src/runtime/workbench";
 import { loadFeedbackReport } from "../src/artifacts/loadFeedbackReport";
 import { loadDecisionRecord } from "../src/artifacts/loadDecisionRecord";
@@ -95,11 +103,35 @@ describe("sync and feedback loop", () => {
       stage: "draft",
       feedbackReport,
       decisionRecord,
+      locale: "en",
     });
 
     expect(["synced", "proposal-required"].includes(syncResult.status)).toBe(true);
     expect(view.panels.feedbackInbox.feedbackReport?.blockingItems.length).toBeGreaterThan(0);
     expect(view.panels.decisionPanel.decisionRecord?.pendingDecisions.length).toBeGreaterThan(0);
-    expect(view.nextActions.some((action) => action.includes("决策"))).toBe(true);
+    expect(view.nextActions.some((action) => action.toLowerCase().includes("decision"))).toBe(true);
+  });
+
+  it("can materialize a single reviewed diff item without applying the full proposal set", () => {
+    const readable = parseReadableDocument(readFileSync(readablePath, "utf8"), readablePath);
+    const current = loadIntentIrDocument(structuredPath);
+    const proposalReport = buildProposalReportFromReadable(readable, current);
+    const selected = proposalReport.diffReport.items[0];
+
+    expect(selected).toBeDefined();
+
+    const result = materializeSelectedIntentDiffs(readable, current, {
+      selectedDiffs: [
+        {
+          section: selected!.section,
+          itemId: selected!.itemId,
+          action: selected!.action,
+        },
+      ],
+    });
+
+    expect(result.appliedDiff.items).toHaveLength(1);
+    expect(buildIntentDiffSelectionKey(result.appliedDiff.items[0]!)).toBe(buildIntentDiffSelectionKey(selected!));
+    expect(result.skippedDiff.items.length).toBe(proposalReport.diffReport.items.length - 1);
   });
 });

@@ -244,8 +244,9 @@ node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas
 3. 可以直接打开需求文档、结构规格、反馈报告和决策记录
 4. 可以执行提交审查、应用低风险结构变更、应用推荐决策、标记反馈已处理，并导出澄清模板
 5. 可以查看交付交接状态，并在提交审查产出后直接打开 handoff package
-6. 可以切换草案阶段、导出待确认问题、打开 diff 预览并推进到下一阶段
-7. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
+6. 可以在侧边栏内逐项审查并确认结构 diff、待决策事项和 feedback blocker，而不必总是跳回外部 artifact
+7. 可以切换草案阶段、导出待确认问题、打开 diff 预览并推进到下一阶段
+8. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
 
 开发运行方式：
 
