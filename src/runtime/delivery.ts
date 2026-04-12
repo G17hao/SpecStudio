@@ -1,4 +1,5 @@
-﻿import path from "node:path";
+﻿import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import {
   ArtifactDocumentMeta,
   DecisionConfirmation,
@@ -26,8 +27,37 @@ export interface LocalDeliveryStageResult {
   message: string;
 }
 
+export type DeliveryPipelineStatus = "success" | "proposal-required" | "blocked" | "failed";
+
+export interface LocalDeliveryHandoffArtifact {
+  artifactId:
+    | "readable-source"
+    | "structured-source"
+    | "structured-candidate"
+    | "readable-projection"
+    | "feedback-report"
+    | "decision-record"
+    | "handoff-package"
+    | "generated-output";
+  label: string;
+  path?: string;
+  required: boolean;
+  available: boolean;
+}
+
+export interface LocalDeliveryHandoff {
+  intentId: string;
+  pipelineStatus: DeliveryPipelineStatus;
+  nextRoute: "requirements-workbench" | "decision-panel" | "implementation" | "git-ops";
+  readyForGitOps: boolean;
+  summary: string;
+  pendingHumanActions: string[];
+  artifactRefs: LocalDeliveryHandoffArtifact[];
+  suggestedGitActions: string[];
+}
+
 export interface LocalDeliveryPipelineResult {
-  pipelineStatus: "success" | "proposal-required" | "blocked" | "failed";
+  pipelineStatus: DeliveryPipelineStatus;
   evaluation: SubmissionEvaluation;
   diffSummary: IntentIrDiffReport["summary"];
   stages: LocalDeliveryStageResult[];
@@ -45,6 +75,8 @@ export interface LocalDeliveryPipelineResult {
   feedbackOutputPath?: string;
   decisionRecord: DecisionRecordDocument;
   decisionOutputPath?: string;
+  handoff: LocalDeliveryHandoff;
+  handoffOutputPath?: string;
   generation?: GenerationResult;
 }
 
@@ -119,6 +151,7 @@ export function runLocalDeliveryPipeline(
     readableOutputPath?: string;
     feedbackOutputPath?: string;
     decisionOutputPath?: string;
+    handoffOutputPath?: string;
     compilationSpec?: CompilationSpecDocument;
     generationOutRoot?: string;
     executeGenerate?: boolean;
@@ -204,8 +237,31 @@ export function runLocalDeliveryPipeline(
     });
   }
 
+  const pipelineStatus = resolveDeliveryPipelineStatus({
+    evaluation,
+    validationOk: materialized.validation.ok,
+    generation,
+  });
+  const handoff = buildLocalDeliveryHandoff({
+    intentId: materialized.outputDocument.meta.id,
+    pipelineStatus,
+    evaluation,
+    readablePath: options?.readablePath,
+    structuredPath: options?.structuredPath,
+    structuredCandidatePath: materialized.outputPath,
+    readableProjectionPath: readableProjection.outputPath,
+    feedbackOutputPath,
+    decisionOutputPath,
+    handoffPath: options?.handoffOutputPath,
+    generationOutRoot: options?.generationOutRoot,
+    generationAvailable: Boolean(generation?.readiness.ok),
+  });
+  const handoffOutputPath = options?.handoffOutputPath
+    ? writeLocalDeliveryHandoff(handoff, options.handoffOutputPath)
+    : undefined;
+
   return {
-    pipelineStatus: resolvePipelineStatus(evaluation, materialized.validation.ok, generation),
+    pipelineStatus,
     evaluation,
     diffSummary: proposalReport.diffReport.summary,
     stages,
@@ -223,25 +279,78 @@ export function runLocalDeliveryPipeline(
     feedbackOutputPath,
     decisionRecord,
     decisionOutputPath,
+    handoff,
+    handoffOutputPath,
     generation,
   };
 }
 
-function resolvePipelineStatus(
-  evaluation: SubmissionEvaluation,
-  validationOk: boolean,
-  generation?: GenerationResult,
-): LocalDeliveryPipelineResult["pipelineStatus"] {
-  if (!validationOk || evaluation.evaluationStatus === "blocked") {
+export function resolveDeliveryPipelineStatus(input: {
+  evaluation: SubmissionEvaluation;
+  validationOk?: boolean;
+  generation?: GenerationResult;
+}): DeliveryPipelineStatus {
+  if (input.validationOk === false || input.evaluation.evaluationStatus === "blocked") {
     return "blocked";
   }
-  if (evaluation.summary.confirmationRequired > 0 || evaluation.summary.unresolvedDecisionCount > 0) {
+  if (input.generation && !input.generation.readiness.ok) {
+    return "blocked";
+  }
+  if (!input.evaluation.summary.canSubmit) {
     return "proposal-required";
   }
-  if (generation && !generation.readiness.ok) {
-    return "blocked";
-  }
   return "success";
+}
+
+export function buildLocalDeliveryHandoff(input: {
+  intentId: string;
+  pipelineStatus: DeliveryPipelineStatus;
+  evaluation: SubmissionEvaluation;
+  readablePath?: string;
+  structuredPath?: string;
+  structuredCandidatePath?: string;
+  readableProjectionPath?: string;
+  feedbackOutputPath?: string;
+  decisionOutputPath?: string;
+  handoffPath?: string;
+  generationOutRoot?: string;
+  generationAvailable?: boolean;
+}): LocalDeliveryHandoff {
+  const nextRoute = resolveNextRoute(input.pipelineStatus, input.evaluation);
+  const pendingHumanActions = buildPendingHumanActions(input.evaluation, nextRoute, input.pipelineStatus);
+  const readyForGitOps = input.pipelineStatus === "success" && input.evaluation.summary.canSubmit;
+
+  return {
+    intentId: input.intentId,
+    pipelineStatus: input.pipelineStatus,
+    nextRoute,
+    readyForGitOps,
+    summary: buildHandoffSummary(input.pipelineStatus, nextRoute),
+    pendingHumanActions,
+    artifactRefs: [
+      buildArtifactRef("readable-source", "需求 Markdown", input.readablePath, true),
+      buildArtifactRef("structured-source", "当前结构状态", input.structuredPath, true),
+      buildArtifactRef("structured-candidate", "结构候选输出", input.structuredCandidatePath, true),
+      buildArtifactRef("readable-projection", "结构层可读投影", input.readableProjectionPath, false),
+      buildArtifactRef("feedback-report", "实现反馈报告", input.feedbackOutputPath, false),
+      buildArtifactRef("decision-record", "决策记录", input.decisionOutputPath, false),
+      buildArtifactRef("handoff-package", "交付交接包", input.handoffPath, false),
+      buildArtifactRef(
+        "generated-output",
+        "生成产物目录",
+        input.generationAvailable ? input.generationOutRoot : undefined,
+        false,
+      ),
+    ],
+    suggestedGitActions: buildSuggestedGitActions(readyForGitOps, nextRoute),
+  };
+}
+
+export function writeLocalDeliveryHandoff(handoff: LocalDeliveryHandoff, filePath: string): string {
+  const absolutePath = path.resolve(process.cwd(), filePath);
+  mkdirSync(path.dirname(absolutePath), { recursive: true });
+  writeFileSync(absolutePath, `${JSON.stringify(handoff, null, 2)}\n`, "utf8");
+  return absolutePath;
 }
 
 function buildFeedbackReport(
@@ -421,6 +530,110 @@ function suggestBlockingAlternatives(source: string): string[] {
 
 function compactPaths(paths: Array<string | undefined>): string[] {
   return paths.filter((entry): entry is string => Boolean(entry)).map((entry) => path.resolve(process.cwd(), entry));
+}
+
+function buildArtifactRef(
+  artifactId: LocalDeliveryHandoffArtifact["artifactId"],
+  label: string,
+  targetPath: string | undefined,
+  required: boolean,
+): LocalDeliveryHandoffArtifact {
+  return {
+    artifactId,
+    label,
+    path: targetPath ? path.resolve(process.cwd(), targetPath) : undefined,
+    required,
+    available: Boolean(targetPath),
+  };
+}
+
+function resolveNextRoute(
+  pipelineStatus: DeliveryPipelineStatus,
+  evaluation: SubmissionEvaluation,
+): LocalDeliveryHandoff["nextRoute"] {
+  if (pipelineStatus === "success") {
+    return "git-ops";
+  }
+  if (evaluation.summary.unresolvedDecisionCount > 0) {
+    return "decision-panel";
+  }
+  if (evaluation.summary.backendBlockerCount > 0) {
+    return "implementation";
+  }
+  return "requirements-workbench";
+}
+
+function buildPendingHumanActions(
+  evaluation: SubmissionEvaluation,
+  nextRoute: LocalDeliveryHandoff["nextRoute"],
+  pipelineStatus: DeliveryPipelineStatus,
+): string[] {
+  const actions: string[] = [];
+
+  if (evaluation.summary.confirmationRequired > 0) {
+    actions.push(`确认 ${evaluation.summary.confirmationRequired} 项高风险或删除类结构变更。`);
+  }
+  if (evaluation.summary.blockingQuestionCount > 0) {
+    actions.push(`回答 ${evaluation.summary.blockingQuestionCount} 个阻塞性澄清问题。`);
+  }
+  if (evaluation.summary.importantQuestionCount > 0) {
+    actions.push(`处理 ${evaluation.summary.importantQuestionCount} 个重要但未阻塞的澄清问题。`);
+  }
+  if (evaluation.summary.unresolvedDecisionCount > 0) {
+    actions.push(`在决策面板里清理 ${evaluation.summary.unresolvedDecisionCount} 个待决策事项。`);
+  }
+  if (evaluation.summary.backendBlockerCount > 0) {
+    actions.push(`处理 ${evaluation.summary.backendBlockerCount} 个实现或反馈阻塞项。`);
+  }
+  if (evaluation.summary.validationErrorCount > 0) {
+    actions.push(`修复 ${evaluation.summary.validationErrorCount} 个结构校验错误。`);
+  }
+  if (evaluation.summary.unsupportedBlockCount > 0) {
+    actions.push(`补齐 ${evaluation.summary.unsupportedBlockCount} 个尚未映射的可读块。`);
+  }
+  if (actions.length === 0) {
+    actions.push(
+      pipelineStatus === "success"
+        ? "当前规格已满足交付条件，可以进入 Git/PR 提交流水线。"
+        : `当前无额外人工动作，下一步进入 ${nextRoute}。`,
+    );
+  }
+
+  return actions;
+}
+
+function buildHandoffSummary(
+  pipelineStatus: DeliveryPipelineStatus,
+  nextRoute: LocalDeliveryHandoff["nextRoute"],
+): string {
+  switch (pipelineStatus) {
+    case "success":
+      return "当前规格已收敛到可交付状态，可以将结构候选与相关 artifact 交给 Git/PR 链路。";
+    case "blocked":
+      return `当前交付链路被阻塞，需先在 ${nextRoute} 处理反馈、校验错误或设计冲突。`;
+    case "failed":
+      return "当前交付链路执行失败，需要人工检查流水线步骤与输出。";
+    default:
+      return `当前交付链路仍需人工确认，下一步建议回到 ${nextRoute} 完成审查。`;
+  }
+}
+
+function buildSuggestedGitActions(
+  readyForGitOps: boolean,
+  nextRoute: LocalDeliveryHandoff["nextRoute"],
+): string[] {
+  if (!readyForGitOps) {
+    return [
+      `先在 ${nextRoute} 完成人工确认，再导出新的 handoff package。`,
+      "确认结构候选、反馈报告和决策记录后，再进入 Git 提交或 PR 审查。",
+    ];
+  }
+
+  return [
+    "提交结构候选与相关 artifact 到意图仓库分支。",
+    "基于 handoff package 创建下游实现分支或 PR。",
+    "让实现 agent 仅基于结构 diff 和 artifact 修改代码，而不是重写整个目标仓库。",
+  ];
 }
 
 function mergeById<T extends { id: string }>(items: T[]): T[] {

@@ -50,6 +50,8 @@ describe("workbench aggregation", () => {
     expect(Array.isArray(view.panels.decisionPanel.pendingEntries)).toBe(true);
     expect(view.panels.feedbackInbox.feedbackReport?.blockingItems.length).toBeGreaterThan(0);
     expect(view.panels.decisionPanel.decisionRecord?.pendingDecisions.length).toBeGreaterThan(0);
+    expect(view.panels.deliveryHandoff.pipelineStatus).toBe("blocked");
+    expect(view.panels.deliveryHandoff.pendingHumanActions.length).toBeGreaterThan(0);
     expect(Array.isArray(view.nextActions)).toBe(true);
   });
 
@@ -96,6 +98,7 @@ describe("workbench aggregation", () => {
     expect(typeof output.panels.structuredDiffPreview.summary.updated).toBe("number");
     expect(Array.isArray(output.panels.feedbackInbox.allOpenIssues)).toBe(true);
     expect(Array.isArray(output.panels.feedbackInbox.feedbackReport.blockingItems)).toBe(true);
+    expect(output.panels.deliveryHandoff.nextRoute).toBeTruthy();
     expect(Array.isArray(output.nextActions)).toBe(true);
   });
 });

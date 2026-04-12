@@ -16,6 +16,7 @@ import { DraftStage, DRAFT_STAGE_ORDER, PendingQuestion, SectionStatus, StageTra
 import { Decision, DiffRiskLevel, IntentIrDocument, IntentIrItemDiff, IntentIrProposal, OpenIssue, UnsupportedReadableBlock } from "../ir/model";
 import { ReadableDocument } from "../types";
 import { buildInteractiveView, evaluateConfidence } from "./confidenceEvaluator";
+import { buildLocalDeliveryHandoff, resolveDeliveryPipelineStatus } from "./delivery";
 import { analyzeSectionCoverage, checkStageTransition, createDraftSession, generatePendingQuestions } from "./draftManager";
 import { evaluateSubmission, SubmissionEvaluation } from "./submissionEvaluator";
 import { buildProposalReportFromReadable } from "./synchronizer";
@@ -92,6 +93,7 @@ export interface DecisionPanel {
 }
 
 export type SubmissionEvaluatorPanel = SubmissionEvaluation;
+export type DeliveryHandoffPanel = ReturnType<typeof buildLocalDeliveryHandoff>;
 
 export interface WorkbenchView {
   metadata: WorkbenchMetadata;
@@ -102,6 +104,7 @@ export interface WorkbenchView {
     structuredDiffPreview: StructuredDiffPreviewPanel;
     feedbackInbox: FeedbackInboxPanel;
     decisionPanel: DecisionPanel;
+    deliveryHandoff: DeliveryHandoffPanel;
   };
   nextActions: string[];
 }
@@ -114,6 +117,9 @@ export function buildWorkbenchView(
     thresholds?: ConfidenceThresholds;
     readablePath?: string;
     structuredPath?: string;
+    feedbackPath?: string;
+    decisionPath?: string;
+    handoffPath?: string;
     feedbackReport?: ImplementationFeedbackReport;
     decisionRecord?: DecisionRecordDocument;
   },
@@ -156,6 +162,20 @@ export function buildWorkbenchView(
     proposalReport,
     confidencePlan: plan,
     pendingQuestions,
+  });
+  const deliveryPipelineStatus = resolveDeliveryPipelineStatus({
+    evaluation: submissionEvaluator,
+    validationOk: true,
+  });
+  const deliveryHandoff = buildLocalDeliveryHandoff({
+    intentId: workingDocument.meta.id,
+    pipelineStatus: deliveryPipelineStatus,
+    evaluation: submissionEvaluator,
+    readablePath: options?.readablePath,
+    structuredPath: options?.structuredPath,
+    feedbackOutputPath: options?.feedbackPath,
+    decisionOutputPath: options?.decisionPath,
+    handoffPath: options?.handoffPath,
   });
 
   return {
@@ -215,6 +235,7 @@ export function buildWorkbenchView(
             }
           : undefined,
       },
+      deliveryHandoff,
     },
     nextActions: mergeActions(
       submissionEvaluator.suggestedNextSteps,

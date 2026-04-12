@@ -187,7 +187,7 @@ npm run evaluate:submission -- docs/examples/intent-ir-project-readable.sample.m
 执行本地提交/交付 dry-run：
 
 ```bash
-npm run submit -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out-structured build/submitted.yaml --out-readable build/submitted-readable.md --out-feedback build/submitted-feedback.yaml --out-decision build/submitted-decision.yaml
+npm run submit -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out-structured build/submitted.yaml --out-readable build/submitted-readable.md --out-feedback build/submitted-feedback.yaml --out-decision build/submitted-decision.yaml --out-handoff build/delivery-handoff.json
 ```
 
 如果要将 JSON 输出重定向给其他程序，优先使用：
@@ -217,6 +217,7 @@ node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas
 ## 产品实现文档
 
 - `docs/product/specstudio-requirements-editor-mvp.md`: 面向 SpecStudio 需求编辑器的 MVP 用户面、文档分层、状态流和 agent 分工
+- `docs/product/specstudio-target-state-roadmap.md`: 从当前最小工作台推进到可日用工作台与 Git / PR 交付闭环的分阶段路线图
 
 ## 当前最小工作台实现
 
@@ -228,8 +229,9 @@ node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas
 4. openIssues 形成的实现反馈收件箱
 5. 待确认决策与高风险变更入口
 6. 建议的下一步操作
-7. 可选接入外部实现反馈报告与决策记录 YAML
-8. 区分可自动 materialize 的低风险变更与必须走 proposal/confirmation 的高风险变更
+7. 本轮交付交接包预览，包括下一跳、artifact 清单和 Git / PR 准备度
+8. 可选接入外部实现反馈报告与决策记录 YAML
+9. 区分可自动 materialize 的低风险变更与必须走 proposal/confirmation 的高风险变更
 
 ## VS Code 侧边工作台
 
@@ -241,8 +243,9 @@ node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas
 2. 在侧边栏展示提交评估器、下一步、待确认问题、diff、反馈收件箱和决策面板
 3. 可以直接打开需求文档、结构规格、反馈报告和决策记录
 4. 可以执行提交审查、应用低风险结构变更、应用推荐决策、标记反馈已处理，并导出澄清模板
-5. 可以切换草案阶段、导出待确认问题、打开 diff 预览并推进到下一阶段
-6. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
+5. 可以查看交付交接状态，并在提交审查产出后直接打开 handoff package
+6. 可以切换草案阶段、导出待确认问题、打开 diff 预览并推进到下一阶段
+7. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
 
 开发运行方式：
 
@@ -269,8 +272,9 @@ node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas
 2. 运行完整测试
 3. 验证需求文档到结构化规格的最小闭环
 4. 运行本地 submit pipeline，并产出结构候选、反馈 artifact 和决策 artifact
-5. 将结构层导出回 Markdown，并验证双向 round-trip 的语义稳定性
-6. 在生成阶段把 acceptance mapping、feedback blockers 和 pending decisions 纳入 compile gate
+5. 为每次本地 submit 产出可读的 delivery handoff package，明确下一跳、artifact 和 Git / PR 准备度
+6. 将结构层导出回 Markdown，并验证双向 round-trip 的语义稳定性
+7. 在生成阶段把 acceptance mapping、feedback blockers 和 pending decisions 纳入 compile gate
 
 当前仓库还没有提供：
 

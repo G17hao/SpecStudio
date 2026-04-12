@@ -108,6 +108,16 @@ describe("workbench writeback helpers", () => {
         structuredDiffPreview: { summary: { created: 0, updated: 1, deleted: 0, highRisk: 1, confirmationRequired: 1 }, items: [], proposals: [], unsupportedReadableBlocks: [] },
         feedbackInbox: { totalOpenIssues: 0, blockingOpenIssues: [], allOpenIssues: [] },
         decisionPanel: { pendingEntries: [], unresolvedDecisions: [] },
+        deliveryHandoff: {
+          intentId: "intent.test",
+          pipelineStatus: "proposal-required",
+          nextRoute: "requirements-workbench",
+          readyForGitOps: false,
+          summary: "Need review before handoff.",
+          pendingHumanActions: ["Confirm the current proposal."],
+          artifactRefs: [],
+          suggestedGitActions: [],
+        },
       },
       nextActions: ["Answer the blocking question."],
     } satisfies WorkbenchView;

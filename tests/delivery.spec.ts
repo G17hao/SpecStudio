@@ -39,6 +39,8 @@ describe("local delivery pipeline", () => {
     expect(result.feedbackReport.evidence.length).toBeGreaterThan(0);
     expect(result.feedbackReport.suggestedRoutes.length).toBeGreaterThan(0);
     expect(result.decisionRecord.pendingDecisions.length).toBeGreaterThan(0);
+    expect(result.handoff.nextRoute).toBe("decision-panel");
+    expect(result.handoff.pendingHumanActions.length).toBeGreaterThan(0);
     expect(result.stages.some((stage) => stage.name === "update-artifacts")).toBe(true);
   });
 
@@ -48,6 +50,7 @@ describe("local delivery pipeline", () => {
     const readableOut = path.join(outputRoot, "submitted.md");
     const feedbackOut = path.join(outputRoot, "feedback.yaml");
     const decisionOut = path.join(outputRoot, "decision.yaml");
+    const handoffOut = path.join(outputRoot, "handoff.json");
     let output = "";
     let failed = false;
 
@@ -64,6 +67,8 @@ describe("local delivery pipeline", () => {
         feedbackOut,
         "--out-decision",
         decisionOut,
+        "--out-handoff",
+        handoffOut,
       ]);
     } catch (error) {
       failed = true;
@@ -76,6 +81,8 @@ describe("local delivery pipeline", () => {
     expect(result.pipelineStatus).toBe("proposal-required");
     expect(existsSync(structuredOut)).toBe(true);
     expect(existsSync(readableOut)).toBe(true);
+    expect(existsSync(handoffOut)).toBe(true);
+    expect(result.handoffOutputPath).toBeTruthy();
     expect(loadFeedbackReport(feedbackOut).evidence.length).toBeGreaterThan(0);
     expect(loadDecisionRecord(decisionOut).pendingDecisions.length).toBeGreaterThan(0);
   });

@@ -108,6 +108,9 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
       case "openDecision":
         await this.openDocument(this.currentContext?.decisionAbsolutePath);
         return;
+      case "openHandoff":
+        await this.openDocument(this.currentContext?.handoffAbsolutePath);
+        return;
       case "openDiff":
         await this.openJsonPreview("SpecStudio Structured Diff Preview", this.currentContext?.view.panels.structuredDiffPreview);
         return;
@@ -175,19 +178,26 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
     const readable = parseReadableDocument(readFileSync(readableAbsolutePath, "utf8"), readableAbsolutePath);
     const current = loadIntentIrDocument(structuredAbsolutePath);
     const feedbackAbsolutePath = feedbackPath ? path.resolve(workspaceRoot.rootPath, feedbackPath) : undefined;
-    const feedbackReport = feedbackAbsolutePath && existsSync(feedbackAbsolutePath)
-      ? loadFeedbackReport(feedbackAbsolutePath)
+    const availableFeedbackPath = feedbackAbsolutePath && existsSync(feedbackAbsolutePath) ? feedbackAbsolutePath : undefined;
+    const feedbackReport = availableFeedbackPath
+      ? loadFeedbackReport(availableFeedbackPath)
       : undefined;
     const decisionAbsolutePath = decisionPath ? path.resolve(workspaceRoot.rootPath, decisionPath) : undefined;
-    const decisionRecord = decisionAbsolutePath && existsSync(decisionAbsolutePath)
-      ? loadDecisionRecord(decisionAbsolutePath)
+    const availableDecisionPath = decisionAbsolutePath && existsSync(decisionAbsolutePath) ? decisionAbsolutePath : undefined;
+    const decisionRecord = availableDecisionPath
+      ? loadDecisionRecord(availableDecisionPath)
       : undefined;
+    const handoffCandidatePath = path.resolve(workspaceRoot.rootPath, "build", "specstudio", "delivery-handoff.json");
+    const handoffAbsolutePath = existsSync(handoffCandidatePath) ? handoffCandidatePath : undefined;
 
     return {
       view: buildWorkbenchView(readable, current, {
         stage,
         readablePath: readableAbsolutePath,
         structuredPath: structuredAbsolutePath,
+        feedbackPath: availableFeedbackPath,
+        decisionPath: availableDecisionPath,
+        handoffPath: handoffAbsolutePath,
         feedbackReport,
         decisionRecord,
       }),
@@ -197,8 +207,9 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
       readableAbsolutePath,
       structuredAbsolutePath,
       compilationAbsolutePath: path.resolve(workspaceRoot.rootPath, compilationPath),
-      feedbackAbsolutePath,
-      decisionAbsolutePath,
+      feedbackAbsolutePath: availableFeedbackPath,
+      decisionAbsolutePath: availableDecisionPath,
+      handoffAbsolutePath,
     };
   }
 
@@ -310,6 +321,7 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
       readableOutputPath: path.join(outputDirectory, "submitted-readable.md"),
       feedbackOutputPath: this.currentContext.feedbackAbsolutePath,
       decisionOutputPath: this.currentContext.decisionAbsolutePath,
+      handoffOutputPath: path.join(outputDirectory, "delivery-handoff.json"),
       compilationSpec,
       generationOutRoot: path.join(outputDirectory, "generated"),
       executeGenerate: false,
@@ -390,6 +402,7 @@ interface LoadedWorkbenchContext {
   compilationAbsolutePath: string;
   feedbackAbsolutePath?: string;
   decisionAbsolutePath?: string;
+  handoffAbsolutePath?: string;
 }
 
 type WorkspaceRootSource = "workspace" | "active-editor" | "extension-development";
@@ -413,6 +426,7 @@ function formatQuestionsMarkdown(view: WorkbenchView | undefined): string {
 function renderWorkbenchHtml(webview: vscode.Webview, view: WorkbenchView): string {
   const nonce = createNonce();
   const submission = view.panels.submissionEvaluator;
+  const delivery = view.panels.deliveryHandoff;
   const submissionItems = [
     `<li><strong>模式</strong> ${escapeHtml(formatSubmissionMode(submission.mode))}</li>`,
     `<li><strong>状态</strong> <span class="risk risk-${escapeHtml(statusToRisk(submission.evaluationStatus))}">${escapeHtml(formatSubmissionStatus(submission.evaluationStatus))}</span></li>`,
@@ -446,6 +460,16 @@ function renderWorkbenchHtml(webview: vscode.Webview, view: WorkbenchView): stri
     ...view.panels.decisionPanel.unresolvedDecisions.map((item) => `<li>${escapeHtml(item.title ?? item.id)}</li>`),
     ...(view.panels.decisionPanel.decisionRecord?.pendingDecisions ?? []).map((item) => `<li>${escapeHtml(item.title)}</li>`),
   ].join("");
+  const deliveryItems = [
+    `<li><strong>交付状态</strong> <span class="risk risk-${escapeHtml(statusToRisk(delivery.pipelineStatus))}">${escapeHtml(formatDeliveryStatus(delivery.pipelineStatus))}</span></li>`,
+    `<li><strong>下一跳</strong> ${escapeHtml(formatDeliveryRoute(delivery.nextRoute))}</li>`,
+    `<li><strong>可进入 Git/PR</strong> ${delivery.readyForGitOps ? "是" : "否"}</li>`,
+    `<li><strong>概要</strong> ${escapeHtml(delivery.summary)}</li>`,
+    ...delivery.pendingHumanActions.slice(0, 4).map((action) => `<li><strong>待处理</strong> ${escapeHtml(action)}</li>`),
+    ...delivery.artifactRefs.filter((artifact) => artifact.available).slice(0, 4).map((artifact) =>
+      `<li><strong>Artifact</strong> ${escapeHtml(artifact.label)}${artifact.path ? `: <span class="muted">${escapeHtml(artifact.path)}</span>` : ""}</li>`
+    ),
+  ].join("");
   const stageChips = (["sketch", "outline", "draft", "review", "final"] as const)
     .map((stage) => `<button class="chip ${view.metadata.stage === stage ? "chip-active" : ""}" data-command="setStage" data-stage="${stage}">${stage}</button>`)
     .join("");
@@ -455,6 +479,9 @@ function renderWorkbenchHtml(webview: vscode.Webview, view: WorkbenchView): stri
     `<button data-command="openStructured">打开结构规格</button>`,
     view.panels.feedbackInbox.feedbackReport ? `<button data-command="openFeedback">打开反馈报告</button>` : "",
     view.panels.decisionPanel.decisionRecord ? `<button data-command="openDecision">打开决策记录</button>` : "",
+    delivery.artifactRefs.some((artifact) => artifact.artifactId === "handoff-package" && artifact.available)
+      ? `<button data-command="openHandoff">打开交付交接包</button>`
+      : "",
   ].join("");
 
   return `<!DOCTYPE html>
@@ -668,6 +695,10 @@ function renderWorkbenchHtml(webview: vscode.Webview, view: WorkbenchView): stri
       <ul>${submissionItems || "<li>当前没有待评估编辑。</li>"}</ul>
     </section>
     <section class="panel">
+      <h2>交付交接</h2>
+      <ul>${deliveryItems || "<li>当前没有交付交接信息。</li>"}</ul>
+    </section>
+    <section class="panel">
       <h2>下一步</h2>
       <ul>${nextActions || "<li>当前没有建议动作。</li>"}</ul>
     </section>
@@ -772,11 +803,43 @@ function formatSubmissionStatus(status: string): string {
   }
 }
 
+function formatDeliveryStatus(status: string): string {
+  switch (status) {
+    case "success":
+      return "可交付";
+    case "proposal-required":
+      return "待确认";
+    case "blocked":
+      return "已阻塞";
+    case "failed":
+      return "执行失败";
+    default:
+      return status;
+  }
+}
+
+function formatDeliveryRoute(route: string): string {
+  switch (route) {
+    case "requirements-workbench":
+      return "需求工作台";
+    case "decision-panel":
+      return "决策面板";
+    case "implementation":
+      return "实现反馈链路";
+    case "git-ops":
+      return "Git / PR 交付链路";
+    default:
+      return route;
+  }
+}
+
 function statusToRisk(status: string): "low" | "medium" | "high" {
   switch (status) {
     case "ready":
+    case "success":
       return "low";
     case "clarifying":
+    case "proposal-required":
       return "medium";
     default:
       return "high";

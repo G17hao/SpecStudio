@@ -1,6 +1,6 @@
 ﻿#!/usr/bin/env node
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadDecisionRecord } from "./artifacts/loadDecisionRecord";
 import { loadFeedbackReport } from "./artifacts/loadFeedbackReport";
@@ -298,6 +298,7 @@ function runSubmit(args: string[]): void {
   const readableOutputPath = readOption(args, "--out-readable");
   const feedbackOutputPath = readOption(args, "--out-feedback");
   const decisionOutputPath = readOption(args, "--out-decision");
+  const handoffOutputPath = readOption(args, "--out-handoff");
   const compilationPath = readOption(args, "--compilation");
   const generationOutRoot = readOption(args, "--out-root");
   const applyHighRisk = args.includes("--apply-high-risk");
@@ -332,6 +333,7 @@ function runSubmit(args: string[]): void {
     readableOutputPath,
     feedbackOutputPath,
     decisionOutputPath,
+    handoffOutputPath,
     compilationSpec,
     generationOutRoot,
     executeGenerate,
@@ -656,6 +658,7 @@ function runWorkbench(args: string[]): void {
   const warnThreshold = readOption(args, "--warn-threshold");
   const feedbackPath = readOption(args, "--feedback");
   const decisionPath = readOption(args, "--decision");
+  const handoffPath = readOption(args, "--handoff");
 
   if (!readablePath || !structuredPath) {
     console.error("Missing readable markdown path or YAML IR path.");
@@ -672,11 +675,17 @@ function runWorkbench(args: string[]): void {
   const current = loadIntentIrDocument(structuredPath);
   const feedbackReport = feedbackPath ? loadFeedbackReport(feedbackPath) : undefined;
   const decisionRecord = decisionPath ? loadDecisionRecord(decisionPath) : undefined;
+  const availableHandoffPath = handoffPath && existsSync(handoffPath)
+    ? path.resolve(process.cwd(), handoffPath)
+    : undefined;
   const result = buildWorkbenchView(readable, current, {
     stage,
     thresholds,
     readablePath: path.resolve(process.cwd(), readablePath),
     structuredPath: path.resolve(process.cwd(), structuredPath),
+    feedbackPath: feedbackPath ? path.resolve(process.cwd(), feedbackPath) : undefined,
+    decisionPath: decisionPath ? path.resolve(process.cwd(), decisionPath) : undefined,
+    handoffPath: availableHandoffPath,
     feedbackReport,
     decisionRecord,
   });
@@ -729,7 +738,7 @@ function printHelp(): void {
     "  specstudio inspect-decision <decision-yaml-path>",
     "  specstudio orchestrate <yaml-path> [--stage <stage>] [--action <action>] [--high-risk]",
     "  specstudio plan-delivery <yaml-path> [--intent-commit <ref>] [--code-target <ref>] [--doc <path>]",
-    "  specstudio submit <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--out-structured <yaml-path>] [--out-readable <markdown-path>] [--out-feedback <yaml-path>] [--out-decision <yaml-path>] [--compilation <yaml-path>] [--out-root <directory>] [--apply-high-risk] [--execute-generate] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
+    "  specstudio submit <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--out-structured <yaml-path>] [--out-readable <markdown-path>] [--out-feedback <yaml-path>] [--out-decision <yaml-path>] [--out-handoff <json-path>] [--compilation <yaml-path>] [--out-root <directory>] [--apply-high-risk] [--execute-generate] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
     "  specstudio propose <readable-markdown-path> <yaml-path>",
     "  specstudio diff <readable-markdown-path> <yaml-path>",
     "  specstudio materialize <readable-markdown-path> <yaml-path> [--out <yaml-path>] [--apply-high-risk] [--print-yaml]",
@@ -738,7 +747,7 @@ function printHelp(): void {
     "  specstudio generate <yaml-path> <compilation-path> [--out-root <directory>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>]",
     "  specstudio evaluate <yaml-path> [--auto-threshold <0-1>] [--warn-threshold <0-1>] [--interactive]",
     "  specstudio evaluate-submission <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--mode <generate|review>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
-    "  specstudio workbench <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
+    "  specstudio workbench <readable-markdown-path> <yaml-path> [--stage <sketch|outline|draft|review|final>] [--feedback <feedback-yaml-path>] [--decision <decision-yaml-path>] [--handoff <json-path>] [--auto-threshold <0-1>] [--warn-threshold <0-1>]",
     "  specstudio draft init [project-id]",
     "  specstudio draft status <yaml-path> [--stage <sketch|outline|draft|review|final>]",
     "  specstudio draft prompt [yaml-path] [--stage <sketch|outline|draft|review|final>]",
@@ -755,7 +764,7 @@ function printHelp(): void {
     "  npm run inspect-decision -- schemas/examples/specstudio-decision-record.sample.yaml",
     "  npm run orchestrate:ir -- schemas/examples/intent-ir-project.sample.yaml --stage sync --action readable-doc-updated",
     "  npm run plan:delivery -- schemas/examples/intent-ir-project.sample.yaml --intent-commit abc123 --code-target main",
-    "  node dist/cli.js submit docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out-structured build/submitted.yaml --out-feedback build/submitted-feedback.yaml --out-decision build/submitted-decision.yaml",
+    "  node dist/cli.js submit docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out-structured build/submitted.yaml --out-feedback build/submitted-feedback.yaml --out-decision build/submitted-decision.yaml --out-handoff build/delivery-handoff.json",
     "  npm run propose -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml",
     "  npm run diff:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml",
     "  npm run materialize -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/materialized.yaml",
@@ -766,7 +775,7 @@ function printHelp(): void {
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml",
     "  npm run evaluate:ir -- schemas/examples/intent-ir-project.sample.yaml --interactive",
     "  npm run evaluate:submission -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml",
-    "  npm run workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml",
+    "  npm run workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml --handoff build/delivery-handoff.json",
     "  npm run draft -- init my-project",
     "  npm run draft -- status schemas/examples/intent-ir-project.sample.yaml --stage draft",
     "  npm run draft -- prompt --stage sketch",
