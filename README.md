@@ -22,6 +22,7 @@ SpecStudio 是一个需求编辑器：用户与 LLM 一起编辑需求、补齐�
 - `docs/product/intent-ir-product-definition.md`: 项目定义与产品口径
 - `docs/product/intent-ir-mvp-plan.md`: 第一阶段 MVP 功能清单
 - `docs/product/intent-ir-compile-readiness-review.md`: 直接代码生成前的可编译性审查与当前样例结论
+- `docs/product/specstudio-spec-first-refactor.md`: 把当前仓库从 Intent IR 导向调整为 Spec-first 导向的重构建议
 - `docs/product/specstudio-operation-flow.md`: SpecStudio 当前 CLI / Workbench / 交付 / 生成链路的详细操作说明
 - `docs/architecture/intent-ir-core-and-extension-architecture.md`: Core + Domain Extension 架构设计
 - `docs/architecture/intent-ir-bidirectional-sync-rules.md`: 可读文档层与结构层的双向同步规则
