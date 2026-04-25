@@ -50,6 +50,8 @@ describe("workbench aggregation", () => {
     expect(view.panels.structuredDiffPreview.summary).toBeDefined();
     expect(Array.isArray(view.panels.decisionPanel.pendingEntries)).toBe(true);
     expect(view.panels.feedbackInbox.feedbackReport?.blockingItems.length).toBeGreaterThan(0);
+    expect(view.panels.feedbackInbox.feedbackReport?.blockingItems.some((item) => item.title.includes("Missing dedicated feedback artifact model"))).toBe(false);
+    expect(view.panels.feedbackInbox.feedbackReport?.blockingItems.some((item) => item.title.includes("Missing dedicated workbench UI"))).toBe(false);
     expect(view.panels.decisionPanel.decisionRecord?.pendingDecisions.length).toBeGreaterThan(0);
     const acceptanceProposal = view.panels.decisionPanel.pendingEntries.find((entry) => entry.linkedItemId === "acceptance.agent-prompt-per-stage");
     expect(acceptanceProposal).toBeDefined();

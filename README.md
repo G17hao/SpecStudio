@@ -22,10 +22,12 @@ SpecStudio 是一个需求编辑器：用户与 LLM 一起编辑需求、补齐�
 - `docs/product/intent-ir-product-definition.md`: 项目定义与产品口径
 - `docs/product/intent-ir-mvp-plan.md`: 第一阶段 MVP 功能清单
 - `docs/product/intent-ir-compile-readiness-review.md`: 直接代码生成前的可编译性审查与当前样例结论
+- `docs/product/specstudio-operation-flow.md`: SpecStudio 当前 CLI / Workbench / 交付 / 生成链路的详细操作说明
 - `docs/architecture/intent-ir-core-and-extension-architecture.md`: Core + Domain Extension 架构设计
 - `docs/architecture/intent-ir-bidirectional-sync-rules.md`: 可读文档层与结构层的双向同步规则
 - `docs/architecture/intent-ir-minimal-synchronizer-design.md`: 最小同步器的数据流与模块结构设计
 - `docs/architecture/llm-roles-and-workflow-in-intent-ir.md`: LLM 在 Intent IR 系统中的角色、权限和工作流
+- `docs/architecture/specstudio-backend-service-and-opencode-adapter.md`: SpecStudio 后端服务化分层、服务 API 与 opencode 适配设计
 - `docs/articles/ai-native-development-suite.md`: 关于 AI 原生开发套件的讨论文章
 - `docs/examples/intent-ir-readable.sample.md`: Intent IR 可读文档层示例
 - `docs/examples/intent-ir-project-readable.sample.md`: Intent IR 项目自身的可读文档层示例
@@ -246,7 +248,8 @@ node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas
 5. 可以查看交付交接状态，并在提交审查产出后直接打开 handoff package
 6. 可以在侧边栏内逐项审查并确认结构 diff、待决策事项和 feedback blocker，而不必总是跳回外部 artifact
 7. 可以切换草案阶段、导出待确认问题、打开 diff 预览并推进到下一阶段
-8. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
+8. 可以通过独立弹出面板配置不同的 LLM 提供商，并按 provider 微调连接字段、采样参数、输出格式、工具调用行为、JSON 扩展参数和 API Key Secret Storage
+9. 通过 `SpecStudio: Refresh Workbench` 命令手动刷新
 
 开发运行方式：
 
@@ -259,9 +262,11 @@ node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas
 
 1. `specstudio.workbench.readablePath`
 2. `specstudio.workbench.structuredPath`
-3. `specstudio.workbench.feedbackPath`
-4. `specstudio.workbench.decisionPath`
+3. `specstudio.workbench.feedbackPath`：留空时自动使用 `build/specstudio/feedback-report.yaml`
+4. `specstudio.workbench.decisionPath`：留空时自动使用 `build/specstudio/decision-record.yaml`
 5. `specstudio.workbench.stage`
+6. `specstudio.llm.activeProvider`
+7. `specstudio.llm.providers.*`：现在以 provider 级对象存储，弹出面板会对 OpenAI、Anthropic、Azure OpenAI、Gemini、OpenRouter、Ollama 和自定义 OpenAI 兼容提供商提供细粒度编辑
 
 这仍然是最小工作台，不是完整编辑器，但已经把 CLI 聚合结果接到了真实的 VS Code 侧边面板形态上，并支持基础操作。
 
@@ -285,3 +290,5 @@ node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas
 4. 完整生产级后端可行性执行器
 
 这些能力仍处于产品设计和 CLI 底座阶段。
+
+目前仓库已经补上一版服务化后端契约与 opencode 适配骨架，见 `src/backend/` 与 `docs/architecture/specstudio-backend-service-and-opencode-adapter.md`，但还没有接入真实 HTTP 服务、队列和执行器。

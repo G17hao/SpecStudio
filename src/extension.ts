@@ -3,6 +3,23 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { FeedbackBlockingItem, PendingDecisionRecord } from "./artifacts/model";
 import { createI18n } from "./i18n";
+import {
+  DEFAULT_LLM_PROVIDER_ID,
+  getLlmProviderConfigKey,
+  getLlmProviderDefinition,
+  getLlmProviderSecretKey,
+  getLlmProviderSectionLabel,
+  getLlmProviderSettingKey,
+  isLlmProviderId,
+  LLM_PROVIDER_DEFINITIONS,
+  LLM_PROVIDER_SECTION_ORDER,
+  type LlmProviderDefinition,
+  type LlmProviderFieldDefinition,
+  type LlmProviderFieldInputType,
+  type LlmProviderFieldSection,
+  type LlmProviderFieldValueType,
+  type LlmProviderId,
+} from "./llmProviders";
 import { loadDecisionRecord } from "./artifacts/loadDecisionRecord";
 import { loadFeedbackReport } from "./artifacts/loadFeedbackReport";
 import { loadCompilationSpec } from "./ir/loadCompilationSpec";
@@ -96,6 +113,46 @@ interface WorkbenchRenderModel {
   gitDeliveryHistory: ReviewHistorySnapshot;
 }
 
+interface LlmProviderFieldOptionState {
+  value: string;
+  label: string;
+}
+
+interface LlmProviderFieldState {
+  key: string;
+  section: LlmProviderFieldSection;
+  sectionLabel: string;
+  inputType: LlmProviderFieldInputType;
+  valueType: LlmProviderFieldValueType;
+  label: string;
+  description?: string;
+  placeholder?: string;
+  options?: LlmProviderFieldOptionState[];
+  value: string;
+  checked: boolean;
+  minimum?: number;
+  maximum?: number;
+  step?: number;
+  rows?: number;
+}
+
+interface LlmProviderState {
+  id: LlmProviderId;
+  label: string;
+  description: string;
+  fields: LlmProviderFieldState[];
+  supportsApiKey: boolean;
+  apiKeyLabel: string;
+  apiKeyPlaceholder: string;
+  apiKeyConfigured: boolean;
+  isActive: boolean;
+}
+
+interface LlmSettingsSnapshot {
+  activeProvider: LlmProviderId;
+  providers: LlmProviderState[];
+}
+
 const DEFAULT_REVIEW_PREFERENCES: ReviewPreferences = {
   diffFilter: "all",
   diffSort: "risk-desc",
@@ -158,7 +215,7 @@ const FEEDBACK_SORT_OPTIONS: ReadonlyArray<ReviewSelectOption<FeedbackReviewSort
 ];
 
 export function activate(context: vscode.ExtensionContext): void {
-  const provider = new SpecStudioWorkbenchViewProvider(context.extensionUri);
+  const provider = new SpecStudioWorkbenchViewProvider(context);
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(VIEW_ID, provider, {
@@ -173,8 +230,12 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   context.subscriptions.push(
+    vscode.commands.registerCommand("specstudio.llmSettings.open", () => provider.openLlmSettingsPanel()),
+  );
+
+  context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("specstudio.workbench")) {
+      if (event.affectsConfiguration("specstudio.workbench") || event.affectsConfiguration("specstudio.llm")) {
         void provider.refresh();
       }
     }),
@@ -187,17 +248,18 @@ export function deactivate(): void {
 
 class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
+  private llmSettingsPanel?: vscode.WebviewPanel;
   private currentContext?: LoadedWorkbenchContext;
   private transientStageOverride?: DraftStage;
   private reviewPreferences: ReviewPreferences = { ...DEFAULT_REVIEW_PREFERENCES };
 
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  constructor(private readonly extensionContext: vscode.ExtensionContext) {}
 
   resolveWebviewView(webviewView: vscode.WebviewView): void | Thenable<void> {
     this.view = webviewView;
     webviewView.webview.options = {
       enableScripts: true,
-      localResourceRoots: [this.extensionUri],
+      localResourceRoots: [this.extensionContext.extensionUri],
     };
 
     webviewView.webview.onDidReceiveMessage((message) => {
@@ -213,7 +275,7 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
     }
 
     try {
-      const context = this.loadWorkbenchContext();
+      const context = await this.loadWorkbenchContext();
       this.currentContext = context;
       this.view.webview.html = renderWorkbenchHtml(this.view.webview, context, this.reviewPreferences);
     } catch (error) {
@@ -274,8 +336,26 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
       case "openSettings":
         await vscode.commands.executeCommand("workbench.action.openSettings", "specstudio.workbench");
         return;
+      case "openLlmSettings":
+        await vscode.commands.executeCommand("workbench.action.openSettings", "specstudio.llm");
+        return;
+      case "openLlmSettingsPanel":
+        await this.openLlmSettingsPanel();
+        return;
       case "setReviewPreference":
         await this.updateReviewPreference(message as { preferenceKey?: string; value?: string });
+        return;
+      case "setActiveLlmProvider":
+        await this.updateActiveLlmProvider(message as { value?: string });
+        return;
+      case "saveLlmProviderConfig":
+        await this.saveLlmProviderConfig(message as { providerId?: string; values?: Record<string, string> });
+        return;
+      case "saveLlmProviderSecret":
+        await this.saveLlmProviderSecret(message as { providerId?: string; secret?: string });
+        return;
+      case "clearLlmProviderSecret":
+        await this.clearLlmProviderSecret(message as { providerId?: string });
         return;
       case "submitReview":
         await this.submitReview();
@@ -325,7 +405,7 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private loadWorkbenchContext(): LoadedWorkbenchContext {
+  private async loadWorkbenchContext(): Promise<LoadedWorkbenchContext> {
     const locale = vscode.env.language;
     const workspaceRoot = this.resolveWorkspaceRoot();
     const configurationTarget = workspaceRoot.workspaceFolder?.uri;
@@ -400,7 +480,6 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
       codeTargetRef: gitContext.codeTargetRef,
       locale,
     });
-
     return {
       locale,
       view,
@@ -445,7 +524,7 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
       }
     }
 
-    const extensionRoot = this.extensionUri.fsPath;
+    const extensionRoot = this.extensionContext.extensionUri.fsPath;
     const sampleReadablePath = path.resolve(extensionRoot, "docs/examples/intent-ir-project-readable.sample.md");
     const sampleStructuredPath = path.resolve(extensionRoot, "schemas/examples/intent-ir-project.sample.yaml");
     if (existsSync(sampleReadablePath) && existsSync(sampleStructuredPath)) {
@@ -526,6 +605,215 @@ class SpecStudioWorkbenchViewProvider implements vscode.WebviewViewProvider {
 
     this.reviewPreferences = nextPreferences;
     await this.refresh();
+  }
+
+  private async loadLlmSettingsSnapshot(
+    workspaceFolder: vscode.WorkspaceFolder | undefined,
+    locale?: string,
+  ): Promise<LlmSettingsSnapshot> {
+    const i18n = createI18n(locale);
+    const configuration = vscode.workspace.getConfiguration("specstudio.llm", workspaceFolder?.uri);
+    const activeProvider = isLlmProviderId(configuration.get<string>("activeProvider"))
+      ? (configuration.get<string>("activeProvider") as LlmProviderId)
+      : DEFAULT_LLM_PROVIDER_ID;
+
+    const providers = await Promise.all(LLM_PROVIDER_DEFINITIONS.map(async (provider) => {
+      const providerConfig = configuration.get<Record<string, unknown>>(getLlmProviderConfigKey(provider.id)) ?? {};
+      return {
+        id: provider.id,
+        label: i18n.text(provider.label),
+        description: i18n.text(provider.description),
+        fields: provider.fields.map((field) => {
+        const rawValue = resolveLlmProviderFieldValue(configuration, provider.id, field, providerConfig);
+        const formattedValue = formatLlmProviderFieldValue(field, rawValue);
+        return {
+          key: field.key,
+          section: field.section,
+          sectionLabel: i18n.text(getLlmProviderSectionLabel(field.section)),
+          inputType: field.inputType,
+          valueType: field.valueType,
+          label: i18n.text(field.label),
+          description: field.description ? i18n.text(field.description) : undefined,
+          placeholder: field.placeholder ? i18n.text(field.placeholder) : undefined,
+          options: field.options?.map((option) => ({
+            value: option.value,
+            label: i18n.text(option.label),
+          })),
+          value: formattedValue.value,
+          checked: formattedValue.checked,
+          minimum: field.minimum,
+          maximum: field.maximum,
+          step: field.step,
+          rows: field.rows,
+        };
+        }),
+        supportsApiKey: provider.supportsApiKey,
+        apiKeyLabel: i18n.text(provider.apiKeyLabel ?? { en: "API Key", zh: "API Key" }),
+        apiKeyPlaceholder: i18n.text(provider.apiKeyPlaceholder ?? { en: "Paste a new API key", zh: "粘贴新的 API Key" }),
+        apiKeyConfigured: Boolean(await this.extensionContext.secrets.get(getLlmProviderSecretKey(provider.id))),
+        isActive: provider.id === activeProvider,
+      };
+    }));
+
+    return {
+      activeProvider,
+      providers,
+    };
+  }
+
+  private async updateActiveLlmProvider(message: { value?: string }): Promise<void> {
+    if (!isLlmProviderId(message.value)) {
+      return;
+    }
+
+    const i18n = createI18n(this.currentContext?.locale ?? vscode.env.language);
+    const scope = this.getLlmConfigurationScope();
+    const configuration = vscode.workspace.getConfiguration("specstudio.llm", scope.uri);
+    await configuration.update("activeProvider", message.value, scope.target);
+    void vscode.window.showInformationMessage(i18n.text({
+      en: `Active LLM provider set to ${getLlmProviderDefinition(message.value).label.en}.`,
+      zh: `已将当前 LLM 提供商切换为 ${i18n.text(getLlmProviderDefinition(message.value).label)}。`,
+    }));
+    await this.refreshLlmSettingsPanel();
+  }
+
+  private async saveLlmProviderConfig(message: { providerId?: string; values?: Record<string, string | boolean> }): Promise<void> {
+    if (!isLlmProviderId(message.providerId) || !message.values || typeof message.values !== "object") {
+      return;
+    }
+
+    const i18n = createI18n(this.currentContext?.locale ?? vscode.env.language);
+    const provider = getLlmProviderDefinition(message.providerId);
+    const scope = this.getLlmConfigurationScope();
+    const configuration = vscode.workspace.getConfiguration("specstudio.llm", scope.uri);
+
+    const existingConfig = configuration.get<Record<string, unknown>>(getLlmProviderConfigKey(provider.id)) ?? {};
+    const nextConfig = preserveUnknownLlmProviderConfigKeys(provider, existingConfig);
+    const errors: string[] = [];
+
+    for (const field of provider.fields) {
+      const parsed = parseLlmProviderFieldInput(field, message.values[field.key], i18n);
+      if (parsed.error) {
+        errors.push(`${i18n.text(field.label)}: ${parsed.error}`);
+        continue;
+      }
+
+      if (parsed.value !== undefined) {
+        nextConfig[field.key] = parsed.value;
+      }
+    }
+
+    if (errors.length > 0) {
+      void vscode.window.showWarningMessage(errors.slice(0, 3).join("\n"));
+      return;
+    }
+
+    await configuration.update(
+      getLlmProviderConfigKey(provider.id),
+      Object.keys(nextConfig).length > 0 ? nextConfig : undefined,
+      scope.target,
+    );
+
+    void vscode.window.showInformationMessage(i18n.text({
+      en: `Saved ${i18n.text(provider.label)} provider settings.`,
+      zh: `已保存 ${i18n.text(provider.label)} 提供商设置。`,
+    }));
+    await this.refreshLlmSettingsPanel();
+  }
+
+  private async saveLlmProviderSecret(message: { providerId?: string; secret?: string }): Promise<void> {
+    if (!isLlmProviderId(message.providerId)) {
+      return;
+    }
+
+    const i18n = createI18n(this.currentContext?.locale ?? vscode.env.language);
+    const secret = typeof message.secret === "string" ? message.secret.trim() : "";
+    if (!secret) {
+      void vscode.window.showWarningMessage(i18n.text({
+        en: "Paste a non-empty API key before saving it.",
+        zh: "请先粘贴非空 API Key，再执行保存。",
+      }));
+      return;
+    }
+
+    const provider = getLlmProviderDefinition(message.providerId);
+    await this.extensionContext.secrets.store(getLlmProviderSecretKey(message.providerId), secret);
+    void vscode.window.showInformationMessage(i18n.text({
+      en: `Stored the ${i18n.text(provider.label)} API key in VS Code Secret Storage.`,
+      zh: `已将 ${i18n.text(provider.label)} API Key 保存到 VS Code Secret Storage。`,
+    }));
+    await this.refreshLlmSettingsPanel();
+  }
+
+  private async clearLlmProviderSecret(message: { providerId?: string }): Promise<void> {
+    if (!isLlmProviderId(message.providerId)) {
+      return;
+    }
+
+    const i18n = createI18n(this.currentContext?.locale ?? vscode.env.language);
+    const provider = getLlmProviderDefinition(message.providerId);
+    await this.extensionContext.secrets.delete(getLlmProviderSecretKey(message.providerId));
+    void vscode.window.showInformationMessage(i18n.text({
+      en: `Cleared the stored ${i18n.text(provider.label)} API key.`,
+      zh: `已清除已保存的 ${i18n.text(provider.label)} API Key。`,
+    }));
+    await this.refreshLlmSettingsPanel();
+  }
+
+  private getLlmConfigurationScope(): { uri?: vscode.Uri; target: vscode.ConfigurationTarget } {
+    const workspaceFolder = this.currentContext?.workspaceFolder ?? vscode.workspace.workspaceFolders?.[0];
+    return {
+      uri: workspaceFolder?.uri,
+      target: workspaceFolder ? vscode.ConfigurationTarget.WorkspaceFolder : vscode.ConfigurationTarget.Global,
+    };
+  }
+
+  async openLlmSettingsPanel(): Promise<void> {
+    const locale = this.currentContext?.locale ?? vscode.env.language;
+    const i18n = createI18n(locale);
+    const snapshot = await this.loadLlmSettingsSnapshot(this.currentContext?.workspaceFolder ?? vscode.workspace.workspaceFolders?.[0], locale);
+
+    if (this.llmSettingsPanel) {
+      this.llmSettingsPanel.title = i18n.text({ en: "SpecStudio LLM Providers", zh: "SpecStudio LLM 提供商设置" });
+      this.llmSettingsPanel.reveal(vscode.ViewColumn.Beside, true);
+      this.llmSettingsPanel.webview.html = renderLlmSettingsHtml(this.llmSettingsPanel.webview, snapshot, locale);
+      return;
+    }
+
+    const panel = vscode.window.createWebviewPanel(
+      "specstudio.llmSettings",
+      i18n.text({ en: "SpecStudio LLM Providers", zh: "SpecStudio LLM 提供商设置" }),
+      vscode.ViewColumn.Beside,
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [this.extensionContext.extensionUri],
+      },
+    );
+
+    panel.webview.onDidReceiveMessage((message) => {
+      void this.handleMessage(message);
+    });
+    panel.onDidDispose(() => {
+      if (this.llmSettingsPanel === panel) {
+        this.llmSettingsPanel = undefined;
+      }
+    });
+
+    this.llmSettingsPanel = panel;
+    panel.webview.html = renderLlmSettingsHtml(panel.webview, snapshot, locale);
+  }
+
+  private async refreshLlmSettingsPanel(): Promise<void> {
+    if (!this.llmSettingsPanel) {
+      return;
+    }
+
+    const locale = this.currentContext?.locale ?? vscode.env.language;
+    const i18n = createI18n(locale);
+    const snapshot = await this.loadLlmSettingsSnapshot(this.currentContext?.workspaceFolder ?? vscode.workspace.workspaceFolders?.[0], locale);
+    this.llmSettingsPanel.title = i18n.text({ en: "SpecStudio LLM Providers", zh: "SpecStudio LLM 提供商设置" });
+    this.llmSettingsPanel.webview.html = renderLlmSettingsHtml(this.llmSettingsPanel.webview, snapshot, locale);
   }
 
   private async submitReview(): Promise<void> {
@@ -1039,6 +1327,861 @@ function buildWorkbenchRenderModel(
   };
 }
 
+function resolveLlmProviderFieldValue(
+  configuration: vscode.WorkspaceConfiguration,
+  providerId: LlmProviderId,
+  field: LlmProviderFieldDefinition,
+  providerConfig: Record<string, unknown>,
+): unknown {
+  if (Object.prototype.hasOwnProperty.call(providerConfig, field.key)) {
+    return providerConfig[field.key];
+  }
+
+  const legacyValue = configuration.get<unknown>(getLlmProviderSettingKey(providerId, field.key));
+  if (legacyValue !== undefined) {
+    return legacyValue;
+  }
+
+  return field.defaultValue;
+}
+
+function formatLlmProviderFieldValue(
+  field: LlmProviderFieldDefinition,
+  rawValue: unknown,
+): { value: string; checked: boolean } {
+  const value = rawValue ?? field.defaultValue;
+
+  switch (field.valueType) {
+    case "boolean": {
+      const checked = typeof value === "boolean" ? value : value === "true";
+      return {
+        value: checked ? "true" : "false",
+        checked,
+      };
+    }
+    case "number":
+    case "integer": {
+      if (typeof value === "number") {
+        return { value: String(value), checked: false };
+      }
+      if (typeof value === "string") {
+        return { value, checked: false };
+      }
+      return { value: "", checked: false };
+    }
+    case "stringList": {
+      if (Array.isArray(value)) {
+        return {
+          value: value.filter((item): item is string => typeof item === "string").join("\n"),
+          checked: false,
+        };
+      }
+      if (typeof value === "string") {
+        return { value, checked: false };
+      }
+      return { value: "", checked: false };
+    }
+    case "json": {
+      if (typeof value === "string") {
+        return { value, checked: false };
+      }
+      if (value && typeof value === "object") {
+        return { value: JSON.stringify(value, null, 2), checked: false };
+      }
+      return { value: "", checked: false };
+    }
+    case "string":
+    default:
+      return {
+        value: typeof value === "string" ? value : "",
+        checked: false,
+      };
+  }
+}
+
+function preserveUnknownLlmProviderConfigKeys(
+  provider: LlmProviderDefinition,
+  existingConfig: Record<string, unknown>,
+): Record<string, unknown> {
+  const knownKeys = new Set(provider.fields.map((field) => field.key));
+  return Object.fromEntries(Object.entries(existingConfig).filter(([key]) => !knownKeys.has(key)));
+}
+
+function parseLlmProviderFieldInput(
+  field: LlmProviderFieldDefinition,
+  rawInput: string | boolean | undefined,
+  i18n: ReturnType<typeof createI18n>,
+): { value?: unknown; error?: string } {
+  if (field.valueType === "boolean") {
+    const checked = typeof rawInput === "boolean" ? rawInput : rawInput === "true";
+    return { value: checked };
+  }
+
+  const normalizedValue = typeof rawInput === "string" ? rawInput.trim() : "";
+  if (normalizedValue.length === 0) {
+    return {};
+  }
+
+  switch (field.valueType) {
+    case "string":
+      return { value: normalizedValue };
+    case "number":
+      return parseNumericLlmProviderField(field, normalizedValue, false, i18n);
+    case "integer":
+      return parseNumericLlmProviderField(field, normalizedValue, true, i18n);
+    case "stringList":
+      return parseStringListLlmProviderField(normalizedValue, i18n);
+    case "json":
+      return parseJsonLlmProviderField(normalizedValue, i18n);
+    default:
+      return { value: normalizedValue };
+  }
+}
+
+function parseNumericLlmProviderField(
+  field: LlmProviderFieldDefinition,
+  rawValue: string,
+  integerOnly: boolean,
+  i18n: ReturnType<typeof createI18n>,
+): { value?: number; error?: string } {
+  const parsed = Number(rawValue);
+  if (!Number.isFinite(parsed)) {
+    return {
+      error: i18n.text({ en: "Enter a valid number.", zh: "请输入合法数字。" }),
+    };
+  }
+
+  if (integerOnly && !Number.isInteger(parsed)) {
+    return {
+      error: i18n.text({ en: "Enter a whole number.", zh: "请输入整数。" }),
+    };
+  }
+
+  if (field.minimum !== undefined && parsed < field.minimum) {
+    return {
+      error: i18n.text({ en: `Must be greater than or equal to ${field.minimum}.`, zh: `必须大于等于 ${field.minimum}。` }),
+    };
+  }
+
+  if (field.maximum !== undefined && parsed > field.maximum) {
+    return {
+      error: i18n.text({ en: `Must be less than or equal to ${field.maximum}.`, zh: `必须小于等于 ${field.maximum}。` }),
+    };
+  }
+
+  return { value: parsed };
+}
+
+function parseStringListLlmProviderField(
+  rawValue: string,
+  i18n: ReturnType<typeof createI18n>,
+): { value?: string[]; error?: string } {
+  if (rawValue.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(rawValue) as unknown;
+      if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+        return {
+          error: i18n.text({ en: "Expected a JSON array of strings.", zh: "需要填写字符串数组形式的 JSON。" }),
+        };
+      }
+      return { value: parsed };
+    } catch {
+      return {
+        error: i18n.text({ en: "Invalid JSON array.", zh: "JSON 数组格式不合法。" }),
+      };
+    }
+  }
+
+  const lines = rawValue
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  return lines.length > 0 ? { value: lines } : {};
+}
+
+function parseJsonLlmProviderField(
+  rawValue: string,
+  i18n: ReturnType<typeof createI18n>,
+): { value?: Record<string, unknown> | unknown[]; error?: string } {
+  try {
+    const parsed = JSON.parse(rawValue) as unknown;
+    if (!parsed || typeof parsed !== "object") {
+      return {
+        error: i18n.text({ en: "Expected a JSON object or array.", zh: "需要填写 JSON 对象或数组。" }),
+      };
+    }
+    return {
+      value: parsed as Record<string, unknown> | unknown[],
+    };
+  } catch {
+    return {
+      error: i18n.text({ en: "Invalid JSON.", zh: "JSON 格式不合法。" }),
+    };
+  }
+}
+
+function renderSharedWebviewStyles(): string {
+  return `
+    :root {
+      --bg: var(--vscode-editor-background, #1e1e1e);
+      --panel: var(--vscode-sideBar-background, var(--bg));
+      --panel-strong: var(--vscode-editorWidget-background, var(--panel));
+      --panel-soft: var(--vscode-sideBarSectionHeader-background, var(--panel-strong));
+      --border: var(--vscode-panel-border, var(--vscode-widget-border, var(--vscode-contrastBorder, transparent)));
+      --border-strong: var(--vscode-widget-border, var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)));
+      --text: var(--vscode-editor-foreground, #cccccc);
+      --muted: var(--vscode-descriptionForeground, var(--text));
+      --accent: var(--vscode-button-background, #0e639c);
+      --accent-hover: var(--vscode-button-hoverBackground, var(--accent));
+      --accent-fg: var(--vscode-button-foreground, #ffffff);
+      --button-border: var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
+      --secondary: var(--vscode-button-secondaryBackground, var(--vscode-toolbar-hoverBackground, var(--panel-strong)));
+      --secondary-hover: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground, var(--secondary)));
+      --secondary-fg: var(--vscode-button-secondaryForeground, var(--text));
+      --ghost-bg: transparent;
+      --ghost-hover: var(--vscode-list-hoverBackground, var(--panel-soft));
+      --ghost-fg: var(--vscode-editor-foreground, var(--text));
+      --ghost-border: var(--vscode-toolbar-hoverBackground, var(--border));
+      --active-bg: var(--vscode-list-activeSelectionBackground, var(--secondary));
+      --active-fg: var(--vscode-list-activeSelectionForeground, var(--secondary-fg));
+      --danger: var(--vscode-errorForeground, var(--vscode-editorError-foreground, #f14c4c));
+      --warning: var(--vscode-warningForeground, var(--vscode-editorWarning-foreground, #cca700));
+      --info: var(--vscode-editorInfo-foreground, #3794ff);
+      --danger-bg: var(--vscode-inputValidation-errorBackground, var(--panel-strong));
+      --warning-bg: var(--vscode-inputValidation-warningBackground, var(--panel-strong));
+      --info-bg: var(--vscode-inputValidation-infoBackground, var(--panel-strong));
+      --input-bg: var(--vscode-input-background, var(--panel-soft));
+      --input-fg: var(--vscode-input-foreground, var(--text));
+      --input-border: var(--vscode-input-border, var(--border-strong));
+      --focus: var(--vscode-focusBorder, var(--accent));
+      --link: var(--vscode-textLink-foreground, var(--accent));
+      --font-family: var(--vscode-font-family, system-ui, sans-serif);
+      --font-size: var(--vscode-font-size, 13px);
+      --font-weight: var(--vscode-font-weight, 400);
+      --mono-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 12px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-family);
+      font-size: var(--font-size);
+      font-weight: var(--font-weight);
+      line-height: 1.5;
+    }
+
+    a {
+      color: var(--link);
+    }
+
+    .shell {
+      display: grid;
+      gap: 12px;
+    }
+
+    .hero, .panel, .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    .hero {
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .hero-header {
+      display: grid;
+      gap: 12px;
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-soft);
+    }
+
+    .hero-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .hero-title-group {
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .hero-summary {
+      display: grid;
+      gap: 6px;
+      grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    }
+
+    .hero-toolbar {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+    }
+
+    .hero-toolbar .button-row,
+    .hero-toolbar .chip-row {
+      margin-top: 0;
+      gap: 6px;
+    }
+
+    .panel, .card {
+      padding: 12px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.35em;
+      line-height: 1.2;
+      font-weight: 600;
+    }
+
+    h2 {
+      margin: 0 0 8px;
+      font-size: 1.05em;
+      line-height: 1.25;
+      font-weight: 600;
+    }
+
+    h3 {
+      margin: 12px 0 6px;
+      font-size: 0.98em;
+      line-height: 1.25;
+      font-weight: 600;
+    }
+
+    ul {
+      margin: 0;
+      padding-left: 18px;
+    }
+
+    li + li {
+      margin-top: 6px;
+    }
+
+    .subtitle,
+    .muted,
+    .review-body,
+    .empty-state,
+    .field,
+    .control,
+    .kicker {
+      color: var(--muted);
+    }
+
+    .subtitle {
+      margin: 0;
+    }
+
+    .meta-grid,
+    .stats-grid {
+      display: grid;
+      gap: 8px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .meta-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 1px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--panel-strong);
+      color: var(--text);
+      font-size: 0.9em;
+    }
+
+    .stat,
+    .subpanel,
+    .review-card,
+    .provider-card {
+      background: var(--panel-strong);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+    }
+
+    .stat {
+      padding: 8px 10px;
+    }
+
+    .stat strong {
+      display: block;
+      margin-top: 2px;
+      font-size: 1.15em;
+      line-height: 1.2;
+    }
+
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .panel-title-group {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .panel-header-side {
+      display: grid;
+      justify-items: end;
+      gap: 8px;
+    }
+
+    .panel-summary {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    .panel-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 20px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--panel-strong);
+      color: var(--muted);
+      font-size: 0.84em;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+
+    .list-section {
+      display: grid;
+      gap: 8px;
+    }
+
+    .list-section + .list-section {
+      margin-top: 14px;
+    }
+
+    .list-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .list-header-title {
+      color: var(--text);
+      font-size: 0.92em;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+
+    .list-header-meta {
+      color: var(--muted);
+      font-size: 0.84em;
+      white-space: nowrap;
+    }
+
+    .control-row,
+    .button-row,
+    .chip-row,
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .control-row {
+      align-items: end;
+    }
+
+    .button-row,
+    .chip-row {
+      margin-top: 12px;
+    }
+
+    .button-row.compact button {
+      min-height: 24px;
+      padding: 3px 9px;
+      font-size: 0.92em;
+    }
+
+    .control,
+    .field {
+      display: grid;
+      gap: 4px;
+      font-size: 0.92em;
+    }
+
+    .field small {
+      color: var(--muted);
+    }
+
+    input,
+    select,
+    textarea {
+      width: 100%;
+      min-height: 28px;
+      border: 1px solid var(--input-border);
+      border-radius: 4px;
+      padding: 5px 8px;
+      background: var(--input-bg);
+      color: var(--input-fg);
+      font: inherit;
+    }
+
+    textarea {
+      min-height: 76px;
+      resize: vertical;
+    }
+
+    input[type="checkbox"] {
+      width: 16px;
+      min-width: 16px;
+      min-height: 16px;
+      height: 16px;
+      margin: 2px 0 0;
+      padding: 0;
+      accent-color: var(--accent);
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 28px;
+      border: 1px solid var(--button-border);
+      border-radius: 4px;
+      padding: 5px 11px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      font: inherit;
+      line-height: 1.4;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: var(--accent-hover);
+    }
+
+    button.secondary {
+      background: var(--secondary);
+      color: var(--secondary-fg);
+      border-color: var(--button-border);
+    }
+
+    button.secondary:hover {
+      background: var(--secondary-hover);
+    }
+
+    button.ghost {
+      background: var(--ghost-bg);
+      color: var(--ghost-fg);
+      border-color: var(--ghost-border);
+    }
+
+    button.ghost:hover {
+      background: var(--ghost-hover);
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 1px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .chip {
+      min-height: 24px;
+      padding: 3px 8px;
+      background: transparent;
+      color: var(--muted);
+      border-color: var(--ghost-border);
+      font-size: 0.92em;
+      font-weight: 500;
+    }
+
+    .chip:hover {
+      background: var(--ghost-hover);
+      color: var(--text);
+    }
+
+    .chip-active {
+      background: var(--active-bg);
+      color: var(--active-fg);
+      border-color: var(--focus);
+    }
+
+    .chip-active:hover {
+      background: var(--active-bg);
+    }
+
+    .review-grid,
+    .history-list,
+    .stack,
+    .field-grid {
+      display: grid;
+      gap: 10px;
+    }
+
+    .review-card,
+    .provider-card {
+      padding: 10px 12px;
+    }
+
+    .review-card {
+      display: grid;
+      gap: 10px;
+    }
+
+    .review-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .review-card-title {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .review-card-badges {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    .review-card-section {
+      display: grid;
+      gap: 6px;
+    }
+
+    .review-card-footer {
+      display: grid;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
+    .review-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    .provider-body {
+      display: grid;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .field-section {
+      display: grid;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .field-section:first-of-type {
+      padding-top: 0;
+      border-top: none;
+    }
+
+    .field-section-title {
+      margin: 0;
+      font-size: 0.95em;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .field-grid {
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    }
+
+    .field-wide {
+      grid-column: 1 / -1;
+    }
+
+    .checkbox-field {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding-top: 2px;
+    }
+
+    .checkbox-body {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .checkbox-body > span {
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .secret-panel {
+      display: grid;
+      gap: 10px;
+      padding: 10px;
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    .review-card h3 {
+      margin: 0 0 6px;
+    }
+
+    .review-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+      align-items: center;
+    }
+
+    .detail-list {
+      margin: 0;
+      padding-left: 18px;
+    }
+
+    .detail-list li {
+      margin-top: 4px;
+    }
+
+    .history-panel {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .kicker {
+      margin-bottom: 4px;
+      font-size: 0.82em;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+
+    .mono {
+      font-family: var(--mono-family);
+      font-size: 0.92em;
+    }
+
+    .subgrid,
+    .settings-grid {
+      display: grid;
+      gap: 12px;
+      margin-top: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    }
+
+    .settings-grid {
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    }
+
+    .subpanel {
+      padding: 9px 10px;
+    }
+
+    .provider-card.active-provider {
+      border-color: var(--focus);
+      background: var(--panel);
+    }
+
+    .risk,
+    .secret-status {
+      display: inline-flex;
+      align-items: center;
+      min-height: 20px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      font-size: 0.84em;
+      font-weight: 500;
+      line-height: 1.2;
+    }
+
+    .risk {
+      background: var(--panel-strong);
+      color: var(--text);
+      text-transform: none;
+      letter-spacing: 0;
+    }
+
+    .risk-high {
+      background: var(--danger-bg);
+      color: var(--danger);
+      border-color: var(--danger);
+    }
+
+    .risk-medium {
+      background: var(--warning-bg);
+      color: var(--warning);
+      border-color: var(--warning);
+    }
+
+    .risk-low {
+      background: var(--info-bg);
+      color: var(--info);
+      border-color: var(--info);
+    }
+
+    .secret-status {
+      background: var(--info-bg);
+      color: var(--info);
+      border-color: var(--info);
+    }
+
+    .secret-status.missing {
+      background: var(--warning-bg);
+      color: var(--warning);
+      border-color: var(--warning);
+    }
+
+    .error-shell {
+      min-height: calc(100vh - 24px);
+      display: grid;
+      align-items: center;
+    }
+  `;
+}
+
 function renderWorkbenchHtml(
   webview: vscode.Webview,
   context: LoadedWorkbenchContext,
@@ -1124,14 +2267,45 @@ function renderWorkbenchHtml(
     .join("");
   const canAdvance = view.panels.requirementWorkbench.transitionCheck.canAdvance && view.panels.requirementWorkbench.transitionCheck.nextStage;
   const fileActions = [
-    `<button data-command="openReadable">${escapeHtml(i18n.text({ en: "Open readable spec", zh: "打开需求文档" }))}</button>`,
-    `<button data-command="openStructured">${escapeHtml(i18n.text({ en: "Open structured spec", zh: "打开结构规格" }))}</button>`,
-    view.panels.feedbackInbox.feedbackReport ? `<button data-command="openFeedback">${escapeHtml(i18n.text({ en: "Open feedback report", zh: "打开反馈报告" }))}</button>` : "",
-    view.panels.decisionPanel.decisionRecord ? `<button data-command="openDecision">${escapeHtml(i18n.text({ en: "Open decision record", zh: "打开决策记录" }))}</button>` : "",
+    `<button class="ghost" data-command="openReadable">${escapeHtml(i18n.text({ en: "Open readable spec", zh: "打开需求文档" }))}</button>`,
+    `<button class="ghost" data-command="openStructured">${escapeHtml(i18n.text({ en: "Open structured spec", zh: "打开结构规格" }))}</button>`,
+    view.panels.feedbackInbox.feedbackReport ? `<button class="ghost" data-command="openFeedback">${escapeHtml(i18n.text({ en: "Open feedback report", zh: "打开反馈报告" }))}</button>` : "",
+    view.panels.decisionPanel.decisionRecord ? `<button class="ghost" data-command="openDecision">${escapeHtml(i18n.text({ en: "Open decision record", zh: "打开决策记录" }))}</button>` : "",
     delivery.artifactRefs.some((artifact) => artifact.artifactId === "handoff-package" && artifact.available)
-      ? `<button data-command="openHandoff">${escapeHtml(i18n.text({ en: "Open delivery handoff", zh: "打开交付交接包" }))}</button>`
+      ? `<button class="ghost" data-command="openHandoff">${escapeHtml(i18n.text({ en: "Open delivery handoff", zh: "打开交付交接包" }))}</button>`
       : "",
   ].join("");
+  const workflowActions = [
+    `<button data-command="submitReview">${escapeHtml(i18n.text({ en: "Submit review", zh: "提交审查" }))}</button>`,
+    `<button class="secondary" data-command="prepareGitDelivery">${escapeHtml(i18n.text({ en: "Prepare Git delivery", zh: "准备 Git 交付" }))}</button>`,
+    `<button data-command="applyLowRiskPatch">${escapeHtml(i18n.text({ en: "Apply low-risk changes", zh: "应用低风险变更" }))}</button>`,
+    `<button data-command="applyRecommendedDecisions">${escapeHtml(i18n.text({ en: "Apply recommended decisions", zh: "应用推荐决策" }))}</button>`,
+    `<button data-command="resolveFeedback">${escapeHtml(i18n.text({ en: "Mark feedback handled", zh: "标记反馈已处理" }))}</button>`,
+    `<button class="secondary" data-command="openLlmSettingsPanel">${escapeHtml(i18n.text({ en: "Open LLM provider settings", zh: "打开 LLM 提供商设置" }))}</button>`,
+    `<button class="ghost" data-command="exportClarificationTemplate">${escapeHtml(i18n.text({ en: "Export clarification template", zh: "导出澄清模板" }))}</button>`,
+    `<button class="ghost" data-command="openDiff">${escapeHtml(i18n.text({ en: "Open diff JSON", zh: "查看 Diff JSON" }))}</button>`,
+    `<button class="ghost" data-command="openQuestions">${escapeHtml(i18n.text({ en: "Export pending questions", zh: "导出待确认问题" }))}</button>`,
+    `<button class="ghost" data-command="openSettings">${escapeHtml(i18n.text({ en: "Open workbench settings", zh: "打开工作台设置" }))}</button>`,
+    canAdvance ? `<button data-command="advanceStage">${escapeHtml(i18n.text({ en: `Advance to ${i18n.draftStage(view.panels.requirementWorkbench.transitionCheck.nextStage ?? "review")}`, zh: `推进到 ${i18n.draftStage(view.panels.requirementWorkbench.transitionCheck.nextStage ?? "review")}` }))}</button>` : "",
+  ].filter(Boolean).join("");
+  const workbenchMetaBadges = [
+    `<span class="meta-badge mono">${escapeHtml(view.metadata.intentId)}</span>`,
+    `<span class="meta-badge">${escapeHtml(i18n.draftStage(view.metadata.stage))}</span>`,
+    `<span class="meta-badge">${escapeHtml(formatRootSource(context.rootSource, context.locale))}</span>`,
+  ].join("");
+  const heroSummary = [
+    `<div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Submission status", zh: "提交状态" }))}</span><strong>${escapeHtml(formatSubmissionStatus(submission.evaluationStatus, context.locale))}</strong></div>`,
+    `<div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Pending edits", zh: "待评估编辑" }))}</span><strong>${submission.summary.totalPendingEdits}</strong></div>`,
+    `<div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Pending questions", zh: "待确认问题" }))}</span><strong>${view.panels.requirementWorkbench.pendingQuestions.length}</strong></div>`,
+    `<div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Structured changes", zh: "结构变更" }))}</span><strong>${view.panels.structuredDiffPreview.summary.updated + view.panels.structuredDiffPreview.summary.created + view.panels.structuredDiffPreview.summary.deleted}</strong></div>`,
+    `<div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Feedback blockers", zh: "反馈阻塞" }))}</span><strong>${view.panels.feedbackInbox.blockingOpenIssues.length + feedbackBlockingCount}</strong></div>`,
+    `<div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Pending decisions", zh: "待决策项" }))}</span><strong>${view.panels.decisionPanel.pendingEntries.length}</strong></div>`,
+  ].join("");
+  const diffConfirmationCount = renderModel.diffItems.filter((entry) => entry.item.requiresConfirmation).length;
+  const feedbackActiveCount = renderModel.feedbackItems.filter((entry) => entry.item.status !== "resolved").length;
+  const recommendedDecisionCount = renderModel.decisionItems.filter((entry) =>
+    entry.item.options.some((option) => option.recommended || option.optionId === entry.item.recommendedOptionId)
+  ).length;
 
   return `<!DOCTYPE html>
 <html lang="${i18n.htmlLang}">
@@ -1140,343 +2314,56 @@ function renderWorkbenchHtml(
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(i18n.text({ en: "SpecStudio Workbench", zh: "SpecStudio 工作台" }))}</title>
-  <style>
-    :root {
-      color-scheme: light;
-      --bg: #f5efe4;
-      --panel: #fffaf2;
-      --panel-strong: #f1e4cf;
-      --border: #d4b483;
-      --text: #1d1a17;
-      --muted: #6d6256;
-      --accent: #0e7a6d;
-      --accent-2: #c2643d;
-      --danger: #8f2d1f;
-      --shadow: 0 14px 28px rgba(79, 53, 20, 0.12);
-    }
-
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 16px;
-      background: radial-gradient(circle at top left, #fff8ef, var(--bg) 60%);
-      color: var(--text);
-      font: 13px/1.5 Georgia, "Iowan Old Style", "Palatino Linotype", serif;
-    }
-
-    .shell {
-      display: grid;
-      gap: 12px;
-    }
-
-    .hero, .panel {
-      background: linear-gradient(180deg, rgba(255,255,255,0.85), rgba(255,250,242,0.98));
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      box-shadow: var(--shadow);
-    }
-
-    .hero {
-      padding: 16px;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .hero::after {
-      content: "";
-      position: absolute;
-      inset: auto -20px -20px auto;
-      width: 120px;
-      height: 120px;
-      background: radial-gradient(circle, rgba(194, 100, 61, 0.18), transparent 70%);
-    }
-
-    h1 {
-      margin: 0 0 6px;
-      font-size: 22px;
-      line-height: 1.1;
-    }
-
-    .subtitle {
-      color: var(--muted);
-      margin-bottom: 12px;
-    }
-
-    .meta-grid, .stats-grid {
-      display: grid;
-      gap: 8px;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .stat {
-      padding: 10px 12px;
-      background: var(--panel-strong);
-      border-radius: 14px;
-      border: 1px solid rgba(212, 180, 131, 0.7);
-    }
-
-    .stat strong {
-      display: block;
-      font-size: 17px;
-    }
-
-    .panel {
-      padding: 14px;
-    }
-
-    .section-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin-bottom: 10px;
-    }
-
-    .control-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: end;
-    }
-
-    .control {
-      display: grid;
-      gap: 4px;
-      color: var(--muted);
-      font-size: 12px;
-    }
-
-    .control select {
-      border: 1px solid rgba(184, 137, 78, 0.65);
-      border-radius: 10px;
-      padding: 6px 8px;
-      background: #fffdf9;
-      color: var(--text);
-      font: inherit;
-    }
-
-    h2 {
-      margin: 0 0 8px;
-      font-size: 16px;
-    }
-
-    h3 {
-      margin: 14px 0 8px;
-      font-size: 14px;
-    }
-
-    ul {
-      margin: 0;
-      padding-left: 18px;
-    }
-
-    li + li {
-      margin-top: 6px;
-    }
-
-    .risk {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      background: #ece2d0;
-    }
-
-    .risk-high {
-      background: rgba(143, 45, 31, 0.14);
-      color: var(--danger);
-    }
-
-    .risk-medium {
-      background: rgba(194, 100, 61, 0.14);
-      color: var(--accent-2);
-    }
-
-    .risk-low {
-      background: rgba(14, 122, 109, 0.14);
-      color: var(--accent);
-    }
-
-    .toolbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-    }
-
-    button {
-      border: 0;
-      border-radius: 999px;
-      padding: 8px 12px;
-      background: linear-gradient(135deg, var(--accent), #1f9385);
-      color: white;
-      font: inherit;
-      cursor: pointer;
-    }
-
-    .secondary {
-      background: linear-gradient(135deg, #c2643d, #d68755);
-    }
-
-    .button-row, .chip-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 12px;
-    }
-
-    .chip {
-      background: #efe1cb;
-      color: var(--text);
-      border: 1px solid rgba(184, 137, 78, 0.65);
-    }
-
-    .chip-active {
-      background: linear-gradient(135deg, var(--accent-2), #d98752);
-      color: #fff;
-    }
-
-    .muted {
-      color: var(--muted);
-    }
-
-    .review-grid {
-      display: grid;
-      gap: 10px;
-    }
-
-    .review-card {
-      border: 1px solid rgba(212, 180, 131, 0.75);
-      border-radius: 16px;
-      padding: 12px;
-      background: rgba(255, 248, 238, 0.82);
-    }
-
-    .review-card h3 {
-      margin: 0 0 6px;
-      font-size: 14px;
-    }
-
-    .review-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 8px;
-    }
-
-    .review-body {
-      color: var(--muted);
-      margin-bottom: 8px;
-    }
-
-    .detail-list {
-      margin: 0;
-      padding-left: 18px;
-    }
-
-    .detail-list li {
-      margin-top: 4px;
-    }
-
-    .button-row.compact {
-      margin-top: 10px;
-    }
-
-    .button-row.compact button {
-      padding: 6px 10px;
-      font-size: 12px;
-    }
-
-    .history-panel {
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px dashed rgba(184, 137, 78, 0.55);
-    }
-
-    .history-list {
-      display: grid;
-      gap: 8px;
-    }
-
-    .kicker {
-      margin-bottom: 6px;
-      color: var(--muted);
-      font-size: 11px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-
-    .mono {
-      font-family: "SF Mono", "Menlo", "Monaco", monospace;
-      font-size: 12px;
-    }
-
-    .subgrid {
-      display: grid;
-      gap: 12px;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      margin-top: 10px;
-    }
-
-    .subpanel {
-      padding: 10px 12px;
-      border-radius: 14px;
-      border: 1px solid rgba(212, 180, 131, 0.7);
-      background: rgba(255, 249, 240, 0.8);
-    }
-
-    .empty-state {
-      color: var(--muted);
-      padding: 6px 0;
-    }
-
-    .ghost {
-      background: linear-gradient(135deg, #8e7754, #b08f61);
-    }
-  </style>
+  <style>${renderSharedWebviewStyles()}</style>
 </head>
 <body>
   <div class="shell">
     <section class="hero">
-      <div class="toolbar">
-        <div>
-          <h1>${escapeHtml(view.metadata.readableTitle)}</h1>
-          <div class="subtitle">${escapeHtml(view.metadata.intentId)} · ${escapeHtml(i18n.draftStage(view.metadata.stage))} · ${escapeHtml(formatRootSource(context.rootSource, context.locale))}</div>
+      <div class="hero-header">
+        <div class="hero-title-row">
+          <div class="hero-title-group">
+            <h1>${escapeHtml(view.metadata.readableTitle)}</h1>
+            <div class="hero-meta">${workbenchMetaBadges}</div>
+          </div>
+          <div class="button-row compact">
+            <button id="refresh" class="ghost">${escapeHtml(i18n.text({ en: "Refresh", zh: "刷新" }))}</button>
+          </div>
         </div>
-        <button id="refresh">${escapeHtml(i18n.text({ en: "Refresh", zh: "刷新" }))}</button>
+        <div class="hero-summary">${heroSummary}</div>
       </div>
-      <div class="stats-grid">
-        <div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Submission status", zh: "提交状态" }))}</span><strong>${escapeHtml(formatSubmissionStatus(submission.evaluationStatus, context.locale))}</strong></div>
-        <div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Pending edits", zh: "待评估编辑" }))}</span><strong>${submission.summary.totalPendingEdits}</strong></div>
-        <div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Pending questions", zh: "待确认问题" }))}</span><strong>${view.panels.requirementWorkbench.pendingQuestions.length}</strong></div>
-        <div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Structured changes", zh: "结构变更" }))}</span><strong>${view.panels.structuredDiffPreview.summary.updated + view.panels.structuredDiffPreview.summary.created + view.panels.structuredDiffPreview.summary.deleted}</strong></div>
-        <div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Feedback blockers", zh: "反馈阻塞" }))}</span><strong>${view.panels.feedbackInbox.blockingOpenIssues.length + feedbackBlockingCount}</strong></div>
-        <div class="stat"><span class="muted">${escapeHtml(i18n.text({ en: "Pending decisions", zh: "待决策项" }))}</span><strong>${view.panels.decisionPanel.pendingEntries.length}</strong></div>
-      </div>
-      <div class="chip-row">${stageChips}</div>
-      <div class="button-row">
-        ${fileActions}
-        <button data-command="submitReview">${escapeHtml(i18n.text({ en: "Submit review", zh: "提交审查" }))}</button>
-        <button data-command="prepareGitDelivery">${escapeHtml(i18n.text({ en: "Prepare Git delivery", zh: "准备 Git 交付" }))}</button>
-        <button data-command="applyLowRiskPatch">${escapeHtml(i18n.text({ en: "Apply low-risk changes", zh: "应用低风险变更" }))}</button>
-        <button data-command="applyRecommendedDecisions">${escapeHtml(i18n.text({ en: "Apply recommended decisions", zh: "应用推荐决策" }))}</button>
-        <button data-command="resolveFeedback">${escapeHtml(i18n.text({ en: "Mark feedback handled", zh: "标记反馈已处理" }))}</button>
-        <button class="secondary" data-command="exportClarificationTemplate">${escapeHtml(i18n.text({ en: "Export clarification template", zh: "导出澄清模板" }))}</button>
-        <button class="secondary" data-command="openDiff">${escapeHtml(i18n.text({ en: "Open diff JSON", zh: "查看 Diff JSON" }))}</button>
-        <button class="secondary" data-command="openQuestions">${escapeHtml(i18n.text({ en: "Export pending questions", zh: "导出待确认问题" }))}</button>
-        <button class="secondary" data-command="openSettings">${escapeHtml(i18n.text({ en: "Open workbench settings", zh: "打开工作台设置" }))}</button>
-        ${canAdvance ? `<button data-command="advanceStage">${escapeHtml(i18n.text({ en: `Advance to ${i18n.draftStage(view.panels.requirementWorkbench.transitionCheck.nextStage ?? "review")}`, zh: `推进到 ${i18n.draftStage(view.panels.requirementWorkbench.transitionCheck.nextStage ?? "review")}` }))}</button>` : ""}
+      <div class="hero-toolbar">
+        <div class="chip-row">${stageChips}</div>
+        <div class="button-row">${fileActions}</div>
+        <div class="button-row">${workflowActions}</div>
       </div>
     </section>
     <section class="panel">
-      <h2>${escapeHtml(i18n.text({ en: "Submission Evaluator", zh: "提交评估器" }))}</h2>
+      ${renderPanelHeader(
+        i18n.text({ en: "Submission Evaluator", zh: "提交评估器" }),
+        i18n.text({
+          en: `${submission.summary.totalPendingEdits} pending edit(s) · ${submission.summary.clarificationCount} clarification item(s)`,
+          zh: `${submission.summary.totalPendingEdits} 个待评估编辑 · ${submission.summary.clarificationCount} 个待澄清事项`,
+        }),
+        {
+          badges: [
+            formatSubmissionStatus(submission.evaluationStatus, context.locale),
+            submission.summary.canSubmit ? i18n.text({ en: "Can submit", zh: "可提交" }) : i18n.text({ en: "Needs follow-up", zh: "仍需处理" }),
+          ],
+        },
+      )}
       <ul>${submissionItems || `<li>${escapeHtml(i18n.text({ en: "There are no pending edits to evaluate.", zh: "当前没有待评估编辑。" }))}</li>`}</ul>
     </section>
     <section class="panel">
-      <h2>${escapeHtml(i18n.text({ en: "Delivery Handoff", zh: "交付交接" }))}</h2>
+      ${renderPanelHeader(
+        i18n.text({ en: "Delivery Handoff", zh: "交付交接" }),
+        delivery.summary,
+        {
+          badges: [
+            formatDeliveryStatus(delivery.pipelineStatus, context.locale),
+            formatDeliveryRoute(delivery.nextRoute, context.locale),
+          ],
+        },
+      )}
       <ul>${deliveryItems || `<li>${escapeHtml(i18n.text({ en: "There is no delivery handoff information yet.", zh: "当前没有交付交接信息。" }))}</li>`}</ul>
       ${renderReviewHistoryTrail(renderModel.submitReviewHistory, context.locale)}
     </section>
@@ -1484,54 +2371,65 @@ function renderWorkbenchHtml(
       ${renderGitDeliveryPanel(context, renderModel, hasGitPlan, hasPrDraft, context.locale)}
     </section>
     <section class="panel">
-      <h2>${escapeHtml(i18n.text({ en: "Next Actions", zh: "下一步" }))}</h2>
+      ${renderPanelHeader(
+        i18n.text({ en: "Next Actions", zh: "下一步" }),
+        i18n.text({ en: `${view.nextActions.length} suggested action(s)`, zh: `${view.nextActions.length} 条建议动作` }),
+      )}
       <ul>${nextActions || `<li>${escapeHtml(i18n.text({ en: "There are no suggested actions right now.", zh: "当前没有建议动作。" }))}</li>`}</ul>
     </section>
     <section class="panel">
-      <h2>${escapeHtml(i18n.text({ en: "Pending Questions", zh: "待确认问题" }))}</h2>
+      ${renderPanelHeader(
+        i18n.text({ en: "Pending Questions", zh: "待确认问题" }),
+        i18n.text({ en: `${view.panels.requirementWorkbench.pendingQuestions.length} open question(s)`, zh: `${view.panels.requirementWorkbench.pendingQuestions.length} 个待确认问题` }),
+      )}
       <ul>${questionItems || `<li>${escapeHtml(i18n.text({ en: "There are no pending questions.", zh: "当前没有待确认问题。" }))}</li>`}</ul>
     </section>
     <section class="panel">
-      <div class="section-head">
-        <div>
-          <h2>${escapeHtml(i18n.text({ en: "Structured Diff", zh: "结构化 Diff" }))}</h2>
-          <div class="muted">${escapeHtml(i18n.text({ en: `Showing ${renderModel.diffItems.length} / ${view.panels.structuredDiffPreview.items.length} item(s)`, zh: `显示 ${renderModel.diffItems.length} / ${view.panels.structuredDiffPreview.items.length} 项` }))}</div>
-        </div>
-        ${diffControls}
-      </div>
-      ${diffReviewCards ? `<div class="review-grid">${diffReviewCards}</div>` : `<ul><li>${escapeHtml(i18n.text({ en: "There are no diffs right now.", zh: "当前没有差异。" }))}</li></ul>`}
+      ${renderPanelHeader(
+        i18n.text({ en: "Structured Diff", zh: "结构化 Diff" }),
+        i18n.text({ en: `Showing ${renderModel.diffItems.length} / ${view.panels.structuredDiffPreview.items.length} item(s)`, zh: `显示 ${renderModel.diffItems.length} / ${view.panels.structuredDiffPreview.items.length} 项` }),
+        {
+          controls: diffControls,
+          badges: [i18n.text({ en: `${diffConfirmationCount} need confirmation`, zh: `${diffConfirmationCount} 项需确认` })],
+        },
+      )}
+      ${diffReviewCards ? `<div class="list-section">${renderSubsectionHeader(i18n.text({ en: "Review queue", zh: "审查队列" }), i18n.text({ en: `${renderModel.diffItems.length} item(s)`, zh: `${renderModel.diffItems.length} 项` }))}<div class="review-grid">${diffReviewCards}</div></div>` : `<ul><li>${escapeHtml(i18n.text({ en: "There are no diffs right now.", zh: "当前没有差异。" }))}</li></ul>`}
     </section>
     <section class="panel">
-      <div class="section-head">
-        <div>
-          <h2>${escapeHtml(i18n.text({ en: "Feedback Inbox", zh: "反馈收件箱" }))}</h2>
-          <div class="muted">${escapeHtml(i18n.text({ en: `Showing ${renderModel.feedbackItems.length} / ${(view.panels.feedbackInbox.feedbackReport?.blockingItems ?? []).length} item(s)`, zh: `显示 ${renderModel.feedbackItems.length} / ${(view.panels.feedbackInbox.feedbackReport?.blockingItems ?? []).length} 项` }))}</div>
-        </div>
-        ${feedbackControls}
+      ${renderPanelHeader(
+        i18n.text({ en: "Feedback Inbox", zh: "反馈收件箱" }),
+        i18n.text({ en: `Showing ${renderModel.feedbackItems.length} / ${(view.panels.feedbackInbox.feedbackReport?.blockingItems ?? []).length} item(s)`, zh: `显示 ${renderModel.feedbackItems.length} / ${(view.panels.feedbackInbox.feedbackReport?.blockingItems ?? []).length} 项` }),
+        {
+          controls: feedbackControls,
+          badges: [i18n.text({ en: `${feedbackActiveCount} active`, zh: `${feedbackActiveCount} 项未解决` })],
+        },
+      )}
+      ${feedbackReviewCards ? `<div class="list-section">${renderSubsectionHeader(i18n.text({ en: "Feedback queue", zh: "反馈队列" }), i18n.text({ en: `${renderModel.feedbackItems.length} item(s)`, zh: `${renderModel.feedbackItems.length} 项` }))}<div class="review-grid">${feedbackReviewCards}</div></div>` : `<ul><li>${escapeHtml(i18n.text({ en: "There are no blockers in the feedback artifact right now.", zh: "当前没有 feedback artifact 阻塞项。" }))}</li></ul>`}
+      <div class="list-section">
+        ${renderSubsectionHeader(i18n.text({ en: "Structured Layer Blockers", zh: "结构层阻塞问题" }), i18n.text({ en: `${view.panels.feedbackInbox.blockingOpenIssues.length} open item(s)`, zh: `${view.panels.feedbackInbox.blockingOpenIssues.length} 个开放项` }))}
+        <ul>${openIssueList || `<li>${escapeHtml(i18n.text({ en: "There are no structured-layer blockers right now.", zh: "当前没有结构层阻塞项。" }))}</li>`}</ul>
       </div>
-      ${feedbackReviewCards ? `<div class="review-grid">${feedbackReviewCards}</div>` : `<ul><li>${escapeHtml(i18n.text({ en: "There are no blockers in the feedback artifact right now.", zh: "当前没有 feedback artifact 阻塞项。" }))}</li></ul>`}
-      <h3>${escapeHtml(i18n.text({ en: "Structured Layer Blockers", zh: "结构层阻塞问题" }))}</h3>
-      <ul>${openIssueList || `<li>${escapeHtml(i18n.text({ en: "There are no structured-layer blockers right now.", zh: "当前没有结构层阻塞项。" }))}</li>`}</ul>
     </section>
     <section class="panel">
-      <div class="section-head">
-        <div>
-          <h2>${escapeHtml(i18n.text({ en: "Decision Panel", zh: "决策面板" }))}</h2>
-          <div class="muted">${escapeHtml(i18n.text({ en: `Showing ${renderModel.decisionItems.length} / ${(view.panels.decisionPanel.decisionRecord?.pendingDecisions ?? []).length} item(s)`, zh: `显示 ${renderModel.decisionItems.length} / ${(view.panels.decisionPanel.decisionRecord?.pendingDecisions ?? []).length} 项` }))}</div>
-        </div>
-        ${decisionControls}
+      ${renderPanelHeader(
+        i18n.text({ en: "Decision Panel", zh: "决策面板" }),
+        i18n.text({ en: `Showing ${renderModel.decisionItems.length} / ${(view.panels.decisionPanel.decisionRecord?.pendingDecisions ?? []).length} item(s)`, zh: `显示 ${renderModel.decisionItems.length} / ${(view.panels.decisionPanel.decisionRecord?.pendingDecisions ?? []).length} 项` }),
+        {
+          controls: decisionControls,
+          badges: [i18n.text({ en: `${recommendedDecisionCount} with recommendation`, zh: `${recommendedDecisionCount} 项有推荐` })],
+        },
+      )}
+      ${decisionReviewCards ? `<div class="list-section">${renderSubsectionHeader(i18n.text({ en: "Pending decisions", zh: "待决策事项" }), i18n.text({ en: `${renderModel.decisionItems.length} item(s)`, zh: `${renderModel.decisionItems.length} 项` }))}<div class="review-grid">${decisionReviewCards}</div></div>` : `<ul><li>${escapeHtml(i18n.text({ en: "There are no pending decisions in the decision artifact right now.", zh: "当前没有 decision artifact 待决策项。" }))}</li></ul>`}
+      <div class="list-section">
+        ${renderSubsectionHeader(i18n.text({ en: "Unresolved Structured Decisions", zh: "结构层未决决策" }), i18n.text({ en: `${view.panels.decisionPanel.unresolvedDecisions.length} item(s)`, zh: `${view.panels.decisionPanel.unresolvedDecisions.length} 项` }))}
+        <ul>${unresolvedDecisionList || `<li>${escapeHtml(i18n.text({ en: "There are no unresolved structured decisions right now.", zh: "当前没有结构层未决决策。" }))}</li>`}</ul>
       </div>
-      ${decisionReviewCards ? `<div class="review-grid">${decisionReviewCards}</div>` : `<ul><li>${escapeHtml(i18n.text({ en: "There are no pending decisions in the decision artifact right now.", zh: "当前没有 decision artifact 待决策项。" }))}</li></ul>`}
-      <h3>${escapeHtml(i18n.text({ en: "Unresolved Structured Decisions", zh: "结构层未决决策" }))}</h3>
-      <ul>${unresolvedDecisionList || `<li>${escapeHtml(i18n.text({ en: "There are no unresolved structured decisions right now.", zh: "当前没有结构层未决决策。" }))}</li>`}</ul>
     </section>
     <section class="panel">
-      <div class="section-head">
-        <div>
-          <h2>${escapeHtml(i18n.text({ en: "Review History", zh: "审查历史" }))}</h2>
-          <div class="muted">${escapeHtml(i18n.text({ en: `${renderModel.recentReviewEntries.length} recent action(s)`, zh: `最近 ${renderModel.recentReviewEntries.length} 条动作` }))}</div>
-        </div>
-      </div>
+      ${renderPanelHeader(
+        i18n.text({ en: "Review History", zh: "审查历史" }),
+        i18n.text({ en: `${renderModel.recentReviewEntries.length} recent action(s)`, zh: `最近 ${renderModel.recentReviewEntries.length} 条动作` }),
+      )}
       <ul>${recentHistoryItems || `<li>${escapeHtml(i18n.text({ en: "There is no review history yet.", zh: "当前还没有审查历史。" }))}</li>`}</ul>
     </section>
   </div>
@@ -1553,6 +2451,43 @@ function renderWorkbenchHtml(
   </script>
 </body>
 </html>`;
+}
+
+function renderPanelHeader(
+  title: string,
+  subtitle?: string,
+  options?: {
+    controls?: string;
+    badges?: string[];
+  },
+): string {
+  const badgeMarkup = (options?.badges ?? [])
+    .filter((badge) => badge.trim().length > 0)
+    .map((badge) => `<span class="panel-badge">${escapeHtml(badge)}</span>`)
+    .join("");
+  const side = [
+    badgeMarkup ? `<div class="panel-summary">${badgeMarkup}</div>` : "",
+    options?.controls ?? "",
+  ].filter(Boolean).join("");
+
+  return [
+    '<div class="panel-header">',
+    '<div class="panel-title-group">',
+    `<h2>${escapeHtml(title)}</h2>`,
+    subtitle ? `<div class="muted">${escapeHtml(subtitle)}</div>` : "",
+    '</div>',
+    side ? `<div class="panel-header-side">${side}</div>` : "",
+    '</div>',
+  ].join("");
+}
+
+function renderSubsectionHeader(title: string, summary?: string): string {
+  return [
+    '<div class="list-header">',
+    `<div class="list-header-title">${escapeHtml(title)}</div>`,
+    summary ? `<div class="list-header-meta">${escapeHtml(summary)}</div>` : "",
+    '</div>',
+  ].join("");
 }
 
 function renderReviewControls(filterControl: string, sortControl: string): string {
@@ -1662,6 +2597,207 @@ function localizeReviewOptionLabel(
   }
 }
 
+function renderLlmSettingsHtml(webview: vscode.Webview, snapshot: LlmSettingsSnapshot, locale?: string): string {
+  const i18n = createI18n(locale);
+  const nonce = createNonce();
+  const activeProviderLabel = snapshot.providers.find((provider) => provider.isActive)?.label ?? i18n.text({ en: "Not set", zh: "未设置" });
+  const providerOptions = snapshot.providers
+    .map((provider) => `<option value="${escapeHtml(provider.id)}" ${provider.isActive ? "selected" : ""}>${escapeHtml(provider.label)}</option>`)
+    .join("");
+  const providerCards = snapshot.providers
+    .map((provider) => renderLlmProviderCard(provider, locale))
+    .join("");
+
+  return `<!DOCTYPE html>
+<html lang="${i18n.htmlLang}">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(i18n.text({ en: "SpecStudio LLM Providers", zh: "SpecStudio LLM 提供商设置" }))}</title>
+  <style>${renderSharedWebviewStyles()}</style>
+</head>
+<body>
+  <div class="shell">
+    <section class="hero">
+      <div class="hero-header">
+        <div class="hero-title-row">
+          <div class="hero-title-group">
+            <h1>${escapeHtml(i18n.text({ en: "LLM Providers", zh: "LLM 提供商设置" }))}</h1>
+            <div class="subtitle">${escapeHtml(i18n.text({
+            en: "Configure provider-specific connection fields, sampling knobs, output shape, tool behavior, and secure API key storage from a dedicated popup panel.",
+            zh: "在独立弹出面板中配置提供商连接字段、采样参数、输出格式、工具行为，以及安全的 API Key 存储。",
+            }))}</div>
+            <div class="hero-meta"><span class="meta-badge">${escapeHtml(activeProviderLabel)}</span><span class="meta-badge">${escapeHtml(i18n.text({ en: `${snapshot.providers.length} provider(s)`, zh: `${snapshot.providers.length} 个提供商` }))}</span></div>
+          </div>
+          <div class="button-row compact">
+            <button id="refresh-panel" class="ghost">${escapeHtml(i18n.text({ en: "Refresh", zh: "刷新" }))}</button>
+            ${renderActionButton(i18n.text({ en: "Open native settings", zh: "打开原生设置" }), "openLlmSettings", {}, "ghost")}
+          </div>
+        </div>
+      </div>
+      <div class="hero-toolbar">
+        <div class="control-row">
+          <label class="control">
+            <span>${escapeHtml(i18n.text({ en: "Active provider", zh: "当前提供商" }))}</span>
+            <select data-command="setActiveLlmProvider">${providerOptions}</select>
+          </label>
+        </div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="subpanel">
+        <div class="stack">
+          <div class="muted">${escapeHtml(i18n.text({
+            en: "Profile fields are stored in VS Code settings. JSON fields expect valid JSON objects or arrays, list fields accept one item per line, and API keys are stored separately in VS Code Secret Storage without ever being echoed back into the panel.",
+            zh: "配置字段会保存到 VS Code settings。JSON 字段需要填写合法的 JSON 对象或数组，列表字段支持每行一个值；API Key 会单独保存到 VS Code Secret Storage，不会重新回显到面板里。",
+          }))}</div>
+        </div>
+      </div>
+      <div class="settings-grid">${providerCards}</div>
+    </section>
+  </div>
+  <script nonce="${nonce}">
+    const vscode = acquireVsCodeApi();
+    document.querySelectorAll('[data-command]').forEach((element) => {
+      const eventName = element.tagName === 'SELECT' ? 'change' : 'click';
+      element.addEventListener(eventName, () => {
+        const payload = { ...element.dataset };
+        if (element instanceof HTMLSelectElement) {
+          payload.value = element.value;
+        }
+        if (payload.command === 'saveLlmProviderConfig') {
+          const providerCard = element.closest('[data-provider-card]');
+          const values = {};
+          providerCard?.querySelectorAll('[data-llm-field]').forEach((input) => {
+            const fieldKey = input.dataset.llmField;
+            if (!fieldKey) {
+              return;
+            }
+            if (input instanceof HTMLInputElement) {
+              values[fieldKey] = input.type === 'checkbox' ? input.checked : input.value;
+              return;
+            }
+            if (input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement) {
+              values[fieldKey] = input.value;
+            }
+          });
+          payload.values = values;
+        }
+        if (payload.command === 'saveLlmProviderSecret') {
+          const providerCard = element.closest('[data-provider-card]');
+          const secretInput = providerCard?.querySelector('[data-llm-secret-input]');
+          payload.secret = secretInput instanceof HTMLInputElement ? secretInput.value : '';
+        }
+        if (payload.command) {
+          vscode.postMessage(payload);
+        }
+      });
+    });
+    document.getElementById('refresh-panel')?.addEventListener('click', () => {
+      vscode.postMessage({ command: 'openLlmSettingsPanel' });
+    });
+  </script>
+</body>
+</html>`;
+}
+
+function renderLlmProviderField(field: LlmProviderFieldState): string {
+  if (field.inputType === "checkbox") {
+    return [
+      '<label class="checkbox-field field-wide">',
+      `<input type="checkbox" ${field.checked ? "checked" : ""} data-llm-field="${escapeHtml(field.key)}" />`,
+      '<span class="checkbox-body">',
+      `<span>${escapeHtml(field.label)}</span>`,
+      field.description ? `<small>${escapeHtml(field.description)}</small>` : "",
+      '</span>',
+      '</label>',
+    ].join("");
+  }
+
+  const isWide = field.inputType === "textarea";
+  const attributes = [
+    `data-llm-field="${escapeHtml(field.key)}"`,
+    field.placeholder ? `placeholder="${escapeHtml(field.placeholder)}"` : "",
+    field.minimum !== undefined ? `min="${escapeHtml(String(field.minimum))}"` : "",
+    field.maximum !== undefined ? `max="${escapeHtml(String(field.maximum))}"` : "",
+    field.step !== undefined ? `step="${escapeHtml(String(field.step))}"` : "",
+  ].filter(Boolean).join(" ");
+
+  let control = "";
+  if (field.inputType === "textarea") {
+    control = `<textarea rows="${escapeHtml(String(field.rows ?? 4))}" ${attributes}>${escapeHtml(field.value)}</textarea>`;
+  } else if (field.inputType === "select") {
+    const options = (field.options ?? [])
+      .map((option) => `<option value="${escapeHtml(option.value)}" ${option.value === field.value ? "selected" : ""}>${escapeHtml(option.label)}</option>`)
+      .join("");
+    control = `<select ${attributes}>${options}</select>`;
+  } else {
+    const htmlInputType = field.inputType === "number" ? "number" : field.inputType;
+    control = `<input type="${escapeHtml(htmlInputType)}" value="${escapeHtml(field.value)}" ${attributes} />`;
+  }
+
+  return [
+    `<label class="field ${isWide ? "field-wide" : ""}">`,
+    `<span>${escapeHtml(field.label)}</span>`,
+    control,
+    field.description ? `<small>${escapeHtml(field.description)}</small>` : "",
+    '</label>',
+  ].join("");
+}
+
+function groupLlmProviderFields(fields: LlmProviderFieldState[]): Array<{ section: LlmProviderFieldSection; label: string; fields: LlmProviderFieldState[] }> {
+  return LLM_PROVIDER_SECTION_ORDER
+    .map((section) => {
+      const sectionFields = fields.filter((field) => field.section === section);
+      if (sectionFields.length === 0) {
+        return undefined;
+      }
+      return {
+        section,
+        label: sectionFields[0].sectionLabel,
+        fields: sectionFields,
+      };
+    })
+    .filter((group): group is { section: LlmProviderFieldSection; label: string; fields: LlmProviderFieldState[] } => Boolean(group));
+}
+
+function renderLlmProviderCard(provider: LlmProviderState, locale?: string): string {
+  const i18n = createI18n(locale);
+  const fieldSections = groupLlmProviderFields(provider.fields)
+    .map((section) => [
+      '<section class="field-section">',
+      `<h4 class="field-section-title">${escapeHtml(section.label)}</h4>`,
+      `<div class="field-grid">${section.fields.map((field) => renderLlmProviderField(field)).join("")}</div>`,
+      '</section>',
+    ].join(""))
+    .join("");
+
+  const secretStatus = provider.supportsApiKey
+    ? `<span class="secret-status ${provider.apiKeyConfigured ? "" : "missing"}">${escapeHtml(provider.apiKeyConfigured ? i18n.text({ en: "Secret stored", zh: "已存储 Secret" }) : i18n.text({ en: "No stored secret", zh: "尚未存储 Secret" }))}</span>`
+    : `<span class="secret-status">${escapeHtml(i18n.text({ en: "No API key required", zh: "无需 API Key" }))}</span>`;
+  const secretControls = provider.supportsApiKey
+    ? [
+        '<div class="secret-panel">',
+        '<div class="field">',
+        `<span>${escapeHtml(provider.apiKeyLabel)}</span>`,
+        `<input type="password" value="" placeholder="${escapeHtml(provider.apiKeyPlaceholder)}" data-llm-secret-input autocomplete="off" />`,
+        `<small>${escapeHtml(i18n.text({ en: "Leave the field empty unless you want to replace the stored key.", zh: "仅在需要替换已保存 Key 时填写这里。" }))}</small>`,
+        '</div>',
+        `<div class="button-row compact">${renderActionButton(i18n.text({ en: "Store API key", zh: "保存 API Key" }), "saveLlmProviderSecret", { providerId: provider.id })}${renderActionButton(i18n.text({ en: "Clear stored key", zh: "清除已存储 Key" }), "clearLlmProviderSecret", { providerId: provider.id }, "ghost")}</div>`,
+      ].join("")
+    : "";
+
+  return [
+    `<article class="provider-card ${provider.isActive ? "active-provider" : ""}" data-provider-card="${escapeHtml(provider.id)}">`,
+    `<div class="section-head"><div><div class="kicker">${escapeHtml(provider.isActive ? i18n.text({ en: "Active", zh: "当前激活" }) : i18n.text({ en: "Provider", zh: "提供商" }))}</div><h3>${escapeHtml(provider.label)}</h3></div>${secretStatus}</div>`,
+    `<div class="review-body">${escapeHtml(provider.description)}</div>`,
+    `<div class="provider-body">${secretControls}${fieldSections}</div>`,
+    `<div class="button-row compact">${renderActionButton(i18n.text({ en: "Save profile", zh: "保存配置" }), "saveLlmProviderConfig", { providerId: provider.id }, provider.isActive ? "secondary" : "ghost")}</div>`,
+    '</article>',
+  ].join("");
+}
+
 function renderGitDeliveryPanel(
   context: LoadedWorkbenchContext,
   renderModel: WorkbenchRenderModel,
@@ -1690,16 +2826,17 @@ function renderGitDeliveryPanel(
     .join("");
 
   return [
-    '<div class="section-head">',
-    '<div>',
-    `<h2>${escapeHtml(i18n.text({ en: "Git / PR Next Route", zh: "Git / PR 下一跳" }))}</h2>`,
-    `<div class="muted">${escapeHtml(i18n.text({
-      en: `Current branch ${snapshot.currentBranch ?? i18n.unknown} · target ${snapshot.codeTargetRef} · ${snapshot.repoDirty ? "workspace has uncommitted changes" : "workspace clean"}`,
-      zh: `当前分支 ${snapshot.currentBranch ?? i18n.unknown} · 目标 ${snapshot.codeTargetRef} · ${snapshot.repoDirty ? "工作区有未提交变更" : "工作区干净"}`,
-    }))}</div>`,
-    '</div>',
-    `<div class="button-row compact">${gitButtons}</div>`,
-    '</div>',
+    renderPanelHeader(
+      i18n.text({ en: "Git / PR Next Route", zh: "Git / PR 下一跳" }),
+      i18n.text({
+        en: `Current branch ${snapshot.currentBranch ?? i18n.unknown} · target ${snapshot.codeTargetRef} · ${snapshot.repoDirty ? "workspace has uncommitted changes" : "workspace clean"}`,
+        zh: `当前分支 ${snapshot.currentBranch ?? i18n.unknown} · 目标 ${snapshot.codeTargetRef} · ${snapshot.repoDirty ? "工作区有未提交变更" : "工作区干净"}`,
+      }),
+      {
+        controls: `<div class="button-row compact">${gitButtons}</div>`,
+        badges: [snapshot.currentBranch ?? i18n.unknown, snapshot.repoDirty ? i18n.text({ en: "Dirty workspace", zh: "工作区有变更" }) : i18n.text({ en: "Workspace clean", zh: "工作区干净" })],
+      },
+    ),
     '<div class="subgrid">',
     `<div class="subpanel"><div class="kicker">${escapeHtml(i18n.text({ en: "Suggested Branches", zh: "建议分支" }))}</div><ul><li><strong>Intent</strong> <span class="mono">${escapeHtml(snapshot.suggestedIntentBranch)}</span></li><li><strong>Code</strong> <span class="mono">${escapeHtml(snapshot.suggestedCodeBranch)}</span></li><li><strong>${escapeHtml(i18n.text({ en: "PR Title", zh: "PR 标题" }))}</strong> ${escapeHtml(snapshot.pullRequestDraft.title)}</li></ul></div>`,
     `<div class="subpanel"><div class="kicker">${escapeHtml(i18n.text({ en: "Delivery Plan", zh: "交付计划" }))}</div><ul>${stageItems || `<li>${escapeHtml(i18n.text({ en: "There are no delivery stages right now.", zh: "当前没有交付阶段。" }))}</li>`}</ul></div>`,
@@ -1722,14 +2859,13 @@ function renderDiffReviewCard(entry: ReviewedDiffItem, locale?: string): string 
 
   return [
     '<article class="review-card">',
-    `<div class="kicker">${escapeHtml(formatDiffSectionLabel(item.section as IntentDiffSection, locale))}</div>`,
-    `<h3>${escapeHtml(heading)}</h3>`,
-    `${heading !== itemReference ? `<div class="muted mono">${escapeHtml(itemReference)}</div>` : ""}`,
-    `<div class="review-meta"><span class="risk risk-${escapeHtml(item.risk)}">${escapeHtml(i18n.risk(item.risk))}</span><span class="muted">${escapeHtml(i18n.diffAction(item.action))}</span>${item.requiresConfirmation ? `<span class="muted">${escapeHtml(i18n.text({ en: "Needs confirmation", zh: "需要确认" }))}</span>` : `<span class="muted">${escapeHtml(i18n.text({ en: "Low risk", zh: "低风险" }))}</span>`}${renderReviewHistoryMeta(history, locale)}</div>`,
-    `<div class="review-body">${escapeHtml(pendingEdit?.summary ?? formatDiffChangeText(item.changes[0], item, locale))}</div>`,
-    `<ul class="detail-list">${changeList || `<li>${escapeHtml(i18n.text({ en: "There is no field-level change summary right now.", zh: "当前没有字段级变化摘要。" }))}</li>`}</ul>`,
-    renderReviewHistoryTrail(history, locale),
-    `<div class="button-row compact">${renderActionButton(applyLabel, "applyDiffItem", { section: String(item.section), itemId: item.itemId, action: item.action })}</div>`,
+    '<div class="review-card-header">',
+    `<div class="review-card-title"><div class="kicker">${escapeHtml(formatDiffSectionLabel(item.section as IntentDiffSection, locale))}</div><h3>${escapeHtml(heading)}</h3>${heading !== itemReference ? `<div class="muted mono">${escapeHtml(itemReference)}</div>` : ""}</div>`,
+    `<div class="review-card-badges"><span class="risk risk-${escapeHtml(item.risk)}">${escapeHtml(i18n.risk(item.risk))}</span></div>`,
+    '</div>',
+    `<div class="review-meta"><span class="panel-badge">${escapeHtml(i18n.diffAction(item.action))}</span>${item.requiresConfirmation ? `<span class="panel-badge">${escapeHtml(i18n.text({ en: "Needs confirmation", zh: "需要确认" }))}</span>` : `<span class="panel-badge">${escapeHtml(i18n.text({ en: "Low risk", zh: "低风险" }))}</span>`}${renderReviewHistoryMeta(history, locale)}</div>`,
+    `<div class="review-card-section"><div class="review-body">${escapeHtml(pendingEdit?.summary ?? formatDiffChangeText(item.changes[0], item, locale))}</div><ul class="detail-list">${changeList || `<li>${escapeHtml(i18n.text({ en: "There is no field-level change summary right now.", zh: "当前没有字段级变化摘要。" }))}</li>`}</ul></div>`,
+    `<div class="review-card-footer">${renderReviewHistoryTrail(history, locale)}<div class="review-actions">${renderActionButton(applyLabel, "applyDiffItem", { section: String(item.section), itemId: item.itemId, action: item.action })}</div></div>`,
     '</article>',
   ].join("");
 }
@@ -1744,14 +2880,15 @@ function renderDecisionReviewCard(entry: ReviewedDecisionItem, locale?: string):
 
   return [
     '<article class="review-card">',
-    `<h3>${escapeHtml(item.title)}</h3>`,
-    `<div class="review-meta"><span class="risk risk-medium">${escapeHtml(i18n.text({ en: "decision", zh: "决策" }))}</span><span class="muted">${escapeHtml(i18n.recordStatus(item.status))}</span>${recommended ? `<span class="muted">${escapeHtml(i18n.text({ en: `Recommended: ${recommended.label}`, zh: `推荐: ${recommended.label}` }))}</span>` : ""}${renderReviewHistoryMeta(history, locale)}</div>`,
-    `<div class="review-body">${escapeHtml(item.context)}</div>`,
-    item.options.length > 0
+    '<div class="review-card-header">',
+    `<div class="review-card-title"><div class="kicker">${escapeHtml(i18n.text({ en: "Decision", zh: "决策" }))}</div><h3>${escapeHtml(item.title)}</h3></div>`,
+    `<div class="review-card-badges"><span class="risk risk-medium">${escapeHtml(i18n.text({ en: "Decision", zh: "决策" }))}</span></div>`,
+    '</div>',
+    `<div class="review-meta"><span class="panel-badge">${escapeHtml(i18n.recordStatus(item.status))}</span>${recommended ? `<span class="panel-badge">${escapeHtml(i18n.text({ en: `Recommended: ${recommended.label}`, zh: `推荐: ${recommended.label}` }))}</span>` : ""}${renderReviewHistoryMeta(history, locale)}</div>`,
+    `<div class="review-card-section"><div class="review-body">${escapeHtml(item.context)}</div>${item.options.length > 0
       ? `<ul class="detail-list">${item.options.map((option) => `<li><strong>${escapeHtml(option.label)}</strong>${option.description ? `: ${escapeHtml(option.description)}` : ""}</li>`).join("")}</ul>`
-      : `<ul class="detail-list"><li>${escapeHtml(i18n.text({ en: "There are no candidate options right now.", zh: "当前没有候选方案。" }))}</li></ul>`,
-    renderReviewHistoryTrail(history, locale),
-    `<div class="button-row compact">${options}</div>`,
+      : `<ul class="detail-list"><li>${escapeHtml(i18n.text({ en: "There are no candidate options right now.", zh: "当前没有候选方案。" }))}</li></ul>`}</div>`,
+    `<div class="review-card-footer">${renderReviewHistoryTrail(history, locale)}<div class="review-actions">${options}</div></div>`,
     '</article>',
   ].join("");
 }
@@ -1762,12 +2899,13 @@ function renderFeedbackReviewCard(entry: ReviewedFeedbackItem, locale?: string):
 
   return [
     '<article class="review-card">',
-    `<h3>${escapeHtml(item.title)}</h3>`,
-    `<div class="review-meta"><span class="risk risk-high">${escapeHtml(i18n.text({ en: "feedback", zh: "反馈" }))}</span><span class="muted">${escapeHtml(i18n.recordStatus(item.status))}</span>${item.suggestedRoute ? `<span class="muted">${escapeHtml(i18n.routeHint(item.suggestedRoute) ?? item.suggestedRoute)}</span>` : ""}${renderReviewHistoryMeta(history, locale)}</div>`,
-    `<div class="review-body">${escapeHtml(item.reason)}</div>`,
-    `<ul class="detail-list">${(item.suggestedAlternatives ?? []).slice(0, 3).map((alternative) => `<li>${escapeHtml(alternative)}</li>`).join("") || `<li>${escapeHtml(i18n.text({ en: "There are no suggested alternatives right now.", zh: "当前没有替代建议。" }))}</li>`}</ul>`,
-    renderReviewHistoryTrail(history, locale),
-    `<div class="button-row compact">${renderActionButton(i18n.text({ en: "Mark handled", zh: "标记已处理" }), "resolveFeedbackItem", { itemId: item.id })}${renderActionButton(i18n.text({ en: "Re-open", zh: "重新打开" }), "reopenFeedbackItem", { itemId: item.id }, "ghost")}</div>`,
+    '<div class="review-card-header">',
+    `<div class="review-card-title"><div class="kicker">${escapeHtml(i18n.text({ en: "Feedback", zh: "反馈" }))}</div><h3>${escapeHtml(item.title)}</h3></div>`,
+    `<div class="review-card-badges"><span class="risk risk-high">${escapeHtml(i18n.text({ en: "Feedback", zh: "反馈" }))}</span></div>`,
+    '</div>',
+    `<div class="review-meta"><span class="panel-badge">${escapeHtml(i18n.recordStatus(item.status))}</span>${item.suggestedRoute ? `<span class="panel-badge">${escapeHtml(i18n.routeHint(item.suggestedRoute) ?? item.suggestedRoute)}</span>` : ""}${renderReviewHistoryMeta(history, locale)}</div>`,
+    `<div class="review-card-section"><div class="review-body">${escapeHtml(item.reason)}</div><ul class="detail-list">${(item.suggestedAlternatives ?? []).slice(0, 3).map((alternative) => `<li>${escapeHtml(alternative)}</li>`).join("") || `<li>${escapeHtml(i18n.text({ en: "There are no suggested alternatives right now.", zh: "当前没有替代建议。" }))}</li>`}</ul></div>`,
+    `<div class="review-card-footer">${renderReviewHistoryTrail(history, locale)}<div class="review-actions">${renderActionButton(i18n.text({ en: "Mark handled", zh: "标记已处理" }), "resolveFeedbackItem", { itemId: item.id })}${renderActionButton(i18n.text({ en: "Re-open", zh: "重新打开" }), "reopenFeedbackItem", { itemId: item.id }, "ghost")}</div></div>`,
     '</article>',
   ].join("");
 }
@@ -2078,21 +3216,18 @@ function renderErrorHtml(webview: vscode.Webview, message: string, locale?: stri
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';" />
-  <style>
-    body { margin: 0; padding: 20px; font: 13px/1.6 Georgia, serif; background: #f6eee7; color: #271d17; }
-    .card { border: 1px solid #d1b48b; border-radius: 16px; padding: 16px; background: #fff9f2; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-    button { border: 0; border-radius: 999px; padding: 8px 12px; background: #8f2d1f; color: #fff; cursor: pointer; }
-    .secondary { background: #0e7a6d; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>${renderSharedWebviewStyles()}</style>
 </head>
 <body>
-  <div class="card">
-    <h2>${escapeHtml(i18n.text({ en: "SpecStudio Workbench could not render", zh: "SpecStudio Workbench 无法渲染" }))}</h2>
-    <p>${escapeHtml(message)}</p>
-    <div class="row">
-      <button id="refresh">${escapeHtml(i18n.text({ en: "Retry", zh: "重试" }))}</button>
-      <button id="open-folder" class="secondary">${escapeHtml(i18n.text({ en: "Open Folder", zh: "打开文件夹" }))}</button>
+  <div class="error-shell">
+    <div class="card">
+      <h2>${escapeHtml(i18n.text({ en: "SpecStudio Workbench could not render", zh: "SpecStudio Workbench 无法渲染" }))}</h2>
+      <p>${escapeHtml(message)}</p>
+      <div class="row">
+        <button id="refresh">${escapeHtml(i18n.text({ en: "Retry", zh: "重试" }))}</button>
+        <button id="open-folder" class="secondary">${escapeHtml(i18n.text({ en: "Open Folder", zh: "打开文件夹" }))}</button>
+      </div>
     </div>
   </div>
   <script nonce="${nonce}">

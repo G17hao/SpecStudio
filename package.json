@@ -18,6 +18,10 @@
       {
         "command": "specstudio.workbench.refresh",
         "title": "SpecStudio: Refresh Workbench"
+      },
+      {
+        "command": "specstudio.llmSettings.open",
+        "title": "SpecStudio: Open LLM Provider Settings"
       }
     ],
     "viewsContainers": {
@@ -53,13 +57,13 @@
         },
         "specstudio.workbench.feedbackPath": {
           "type": "string",
-          "default": "schemas/examples/specstudio-implementation-feedback.sample.yaml",
-          "description": "Relative path to the implementation feedback YAML document."
+          "default": "",
+          "description": "Relative path to the implementation feedback YAML document. Leave empty to use build/specstudio/feedback-report.yaml when available."
         },
         "specstudio.workbench.decisionPath": {
           "type": "string",
-          "default": "schemas/examples/specstudio-decision-record.sample.yaml",
-          "description": "Relative path to the decision record YAML document."
+          "default": "",
+          "description": "Relative path to the decision record YAML document. Leave empty to use build/specstudio/decision-record.yaml when available."
         },
         "specstudio.workbench.stage": {
           "type": "string",
@@ -72,6 +76,109 @@
             "final"
           ],
           "description": "Draft stage used to render the workbench aggregation view."
+        },
+        "specstudio.llm.activeProvider": {
+          "type": "string",
+          "default": "openai",
+          "enum": [
+            "openai",
+            "anthropic",
+            "azureOpenAI",
+            "gemini",
+            "openrouter",
+            "ollama",
+            "customOpenAI"
+          ],
+          "description": "Active LLM provider used by SpecStudio workflows."
+        },
+        "specstudio.llm.providers.openai": {
+          "type": "object",
+          "default": {
+            "model": "gpt-5.4",
+            "baseUrl": "https://api.openai.com/v1",
+            "apiKeyEnvVar": "OPENAI_API_KEY",
+            "timeoutMs": 120000,
+            "temperature": 0.2,
+            "topP": 1,
+            "parallelToolCalls": true
+          },
+          "additionalProperties": true,
+          "description": "Structured OpenAI provider profile. Use the popup panel for detailed request tuning."
+        },
+        "specstudio.llm.providers.anthropic": {
+          "type": "object",
+          "default": {
+            "model": "claude-sonnet-4-6",
+            "baseUrl": "https://api.anthropic.com",
+            "apiKeyEnvVar": "ANTHROPIC_API_KEY",
+            "anthropicVersion": "2023-06-01",
+            "timeoutMs": 600000,
+            "maxTokens": 4096,
+            "temperature": 1,
+            "thinkingMode": "adaptive"
+          },
+          "additionalProperties": true,
+          "description": "Structured Anthropic provider profile. Use the popup panel for Claude thinking, tool-use, and service-tier controls."
+        },
+        "specstudio.llm.providers.azureOpenAI": {
+          "type": "object",
+          "default": {
+            "apiVersion": "2024-10-21",
+            "apiKeyEnvVar": "AZURE_OPENAI_API_KEY",
+            "timeoutMs": 120000,
+            "parallelToolCalls": true
+          },
+          "additionalProperties": true,
+          "description": "Structured Azure OpenAI provider profile, including deployment routing and On Your Data extensions."
+        },
+        "specstudio.llm.providers.gemini": {
+          "type": "object",
+          "default": {
+            "model": "gemini-2.5-pro",
+            "baseUrl": "https://generativelanguage.googleapis.com",
+            "apiVersion": "v1beta",
+            "apiKeyEnvVar": "GEMINI_API_KEY",
+            "timeoutMs": 120000,
+            "candidateCount": 1
+          },
+          "additionalProperties": true,
+          "description": "Structured Gemini provider profile. Use the popup panel for generationConfig, response schema, safety, and thinking controls."
+        },
+        "specstudio.llm.providers.openrouter": {
+          "type": "object",
+          "default": {
+            "model": "openai/gpt-5.4",
+            "baseUrl": "https://openrouter.ai/api/v1",
+            "apiKeyEnvVar": "OPENROUTER_API_KEY",
+            "timeoutMs": 120000,
+            "temperature": 1,
+            "topP": 1,
+            "parallelToolCalls": true
+          },
+          "additionalProperties": true,
+          "description": "Structured OpenRouter provider profile with fallback models, provider routing, plugins, and extended sampling options."
+        },
+        "specstudio.llm.providers.ollama": {
+          "type": "object",
+          "default": {
+            "model": "llama3.1",
+            "baseUrl": "http://localhost:11434",
+            "timeoutMs": 300000,
+            "keepAlive": "5m"
+          },
+          "additionalProperties": true,
+          "description": "Structured Ollama provider profile for local inference options, context sizing, and runtime sampling controls."
+        },
+        "specstudio.llm.providers.customOpenAI": {
+          "type": "object",
+          "default": {
+            "baseUrl": "https://example.com/v1",
+            "apiKeyEnvVar": "CUSTOM_LLM_API_KEY",
+            "timeoutMs": 120000,
+            "parallelToolCalls": true
+          },
+          "additionalProperties": true,
+          "description": "Structured profile for any OpenAI-compatible gateway or internal proxy. Use the popup panel for detailed request defaults."
         }
       }
     }

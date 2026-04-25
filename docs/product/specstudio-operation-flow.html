@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpecStudio 操作流程图</title>
+  <style>
+    :root {
+      --bg: #f4efe6;
+      --panel: rgba(255, 251, 245, 0.82);
+      --panel-strong: rgba(255, 251, 245, 0.96);
+      --ink: #21313a;
+      --muted: #62727b;
+      --line: rgba(33, 49, 58, 0.16);
+      --teal: #176b68;
+      --coral: #c86f4d;
+      --slate: #3d5a73;
+      --gold: #c59a3d;
+      --shadow: 0 24px 60px rgba(33, 49, 58, 0.12);
+      --radius-xl: 28px;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --max-width: 1360px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Avenir Next", "Trebuchet MS", "Segoe UI", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at top left, rgba(23, 107, 104, 0.13), transparent 28%),
+        radial-gradient(circle at top right, rgba(200, 111, 77, 0.14), transparent 30%),
+        linear-gradient(180deg, #fbf7f0 0%, var(--bg) 100%);
+      min-height: 100vh;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image: radial-gradient(rgba(33, 49, 58, 0.05) 0.7px, transparent 0.7px);
+      background-size: 18px 18px;
+      mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.35), transparent 88%);
+    }
+
+    .page {
+      position: relative;
+      max-width: var(--max-width);
+      margin: 0 auto;
+      padding: 40px 24px 64px;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.85fr);
+      gap: 22px;
+      align-items: stretch;
+      margin-bottom: 28px;
+    }
+
+    .hero-card,
+    .aside-card,
+    .lane,
+    .artifact-card {
+      background: var(--panel);
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      box-shadow: var(--shadow);
+      border-radius: var(--radius-xl);
+    }
+
+    .hero-card {
+      padding: 30px 30px 28px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: rgba(23, 107, 104, 0.1);
+      color: var(--teal);
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    h1,
+    h2,
+    h3 {
+      margin: 0;
+      font-family: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    h1 {
+      margin-top: 18px;
+      font-size: clamp(36px, 5vw, 64px);
+      line-height: 0.98;
+    }
+
+    .hero-copy {
+      margin: 18px 0 20px;
+      max-width: 720px;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.8;
+    }
+
+    .phase-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .phase {
+      position: relative;
+      padding: 16px 18px;
+      border-radius: var(--radius-lg);
+      background: var(--panel-strong);
+      border: 1px solid var(--line);
+      min-height: 98px;
+    }
+
+    .phase:not(:last-child)::after {
+      content: "→";
+      position: absolute;
+      top: 50%;
+      right: -12px;
+      transform: translateY(-50%);
+      color: var(--coral);
+      font-size: 26px;
+      font-weight: 700;
+    }
+
+    .phase span {
+      display: block;
+      color: var(--coral);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+
+    .phase strong {
+      display: block;
+      font-size: 20px;
+      margin-bottom: 6px;
+    }
+
+    .phase p,
+    .lane-intro,
+    .step p,
+    .aside-card p,
+    .artifact-card p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.7;
+      font-size: 14px;
+    }
+
+    .aside-card {
+      padding: 24px;
+      display: grid;
+      gap: 16px;
+      align-content: start;
+    }
+
+    .mini-title {
+      color: var(--slate);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .badge-grid,
+    .artifact-pills,
+    .focus-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .badge,
+    .artifact-pill,
+    .focus-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.7);
+      font-size: 13px;
+      color: var(--ink);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 22px;
+      margin-bottom: 24px;
+    }
+
+    .lane {
+      padding: 22px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .lane::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 6px;
+      background: linear-gradient(90deg, var(--teal), rgba(23, 107, 104, 0.08));
+    }
+
+    .lane.review::before {
+      background: linear-gradient(90deg, var(--coral), rgba(200, 111, 77, 0.08));
+    }
+
+    .lane.delivery::before {
+      background: linear-gradient(90deg, var(--slate), rgba(61, 90, 115, 0.08));
+    }
+
+    .lane-header {
+      display: grid;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+
+    .step-list {
+      display: grid;
+      gap: 16px;
+    }
+
+    .step {
+      position: relative;
+      padding: 18px 18px 16px 64px;
+      border-radius: var(--radius-lg);
+      background: var(--panel-strong);
+      border: 1px solid var(--line);
+      animation: rise 620ms ease both;
+    }
+
+    .step:nth-child(1) { animation-delay: 60ms; }
+    .step:nth-child(2) { animation-delay: 140ms; }
+    .step:nth-child(3) { animation-delay: 220ms; }
+
+    .step:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: 28px;
+      bottom: -16px;
+      width: 2px;
+      height: 16px;
+      background: linear-gradient(180deg, rgba(33, 49, 58, 0.28), rgba(33, 49, 58, 0));
+    }
+
+    .index {
+      position: absolute;
+      top: 18px;
+      left: 18px;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      font-weight: 800;
+      background: rgba(23, 107, 104, 0.12);
+      color: var(--teal);
+    }
+
+    .review .index {
+      background: rgba(200, 111, 77, 0.14);
+      color: var(--coral);
+    }
+
+    .delivery .index {
+      background: rgba(61, 90, 115, 0.14);
+      color: var(--slate);
+    }
+
+    .step h3 {
+      font-size: 22px;
+      margin-bottom: 8px;
+    }
+
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .chip {
+      padding: 7px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.86);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font-size: 12px;
+      letter-spacing: 0.02em;
+    }
+
+    .bridge {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr;
+      align-items: center;
+      gap: 12px;
+      margin: 8px 0 26px;
+    }
+
+    .bridge-line {
+      height: 2px;
+      background: linear-gradient(90deg, rgba(23, 107, 104, 0.25), rgba(200, 111, 77, 0.35));
+      border-radius: 999px;
+    }
+
+    .bridge-arrow {
+      color: var(--coral);
+      font-size: 22px;
+      font-weight: 800;
+    }
+
+    .footer-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
+      gap: 22px;
+    }
+
+    .artifact-card {
+      padding: 22px 24px;
+    }
+
+    @keyframes rise {
+      from {
+        opacity: 0;
+        transform: translateY(14px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @media (max-width: 1120px) {
+      .hero,
+      .layout,
+      .footer-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .bridge {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+
+      .bridge-line {
+        width: 2px;
+        height: 28px;
+        background: linear-gradient(180deg, rgba(23, 107, 104, 0.25), rgba(200, 111, 77, 0.35));
+      }
+    }
+
+    @media (max-width: 760px) {
+      .page {
+        padding: 24px 14px 42px;
+      }
+
+      .hero-card,
+      .aside-card,
+      .lane,
+      .artifact-card {
+        border-radius: 22px;
+      }
+
+      .phase-strip {
+        grid-template-columns: 1fr;
+      }
+
+      .phase:not(:last-child)::after {
+        content: "↓";
+        top: auto;
+        right: 16px;
+        bottom: -16px;
+        transform: none;
+      }
+
+      .step {
+        padding-left: 58px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="hero">
+      <div class="hero-card">
+        <div class="eyebrow">SpecStudio Workflow</div>
+        <h1>从可读需求到结构规格、审查、交付与生成</h1>
+        <p class="hero-copy">
+          当前仓库的真实主流程不是“直接生成代码”，而是先把可读需求转成结构化 Intent IR，经过 diff、proposal、feedback、decision 和 compile gate 的治理，再进入交付或生成阶段。
+        </p>
+        <div class="phase-strip">
+          <article class="phase">
+            <span>Phase 01</span>
+            <strong>输入与建模</strong>
+            <p>编辑 Markdown，解析并推导 structured candidate。</p>
+          </article>
+          <article class="phase">
+            <span>Phase 02</span>
+            <strong>审查与决策</strong>
+            <p>聚合 workbench，处理 proposal、feedback、decision。</p>
+          </article>
+          <article class="phase">
+            <span>Phase 03</span>
+            <strong>交付与生成</strong>
+            <p>生成 handoff，过 compile gate，再进入代码输出。</p>
+          </article>
+        </div>
+      </div>
+
+      <aside class="aside-card">
+        <div>
+          <div class="mini-title">当前入口</div>
+          <div class="badge-grid">
+            <span class="badge">CLI</span>
+            <span class="badge">VS Code Workbench</span>
+            <span class="badge">Artifact Files</span>
+          </div>
+        </div>
+        <div>
+          <div class="mini-title">未来接点</div>
+          <div class="badge-grid">
+            <span class="badge">WebUI</span>
+            <span class="badge">OpenCode Executor</span>
+            <span class="badge">Service API</span>
+          </div>
+        </div>
+        <div>
+          <div class="mini-title">关键判断</div>
+          <p>Intent IR 与 artifact 仍然是系统真相源；UI、OpenCode 和未来 Web 端都应该消费这套结构，而不是绕过它。</p>
+        </div>
+      </aside>
+    </section>
+
+    <div class="bridge" aria-hidden="true">
+      <div class="bridge-line"></div>
+      <div class="bridge-arrow">→</div>
+      <div class="bridge-line"></div>
+      <div class="bridge-arrow">→</div>
+      <div class="bridge-line"></div>
+    </div>
+
+    <section class="layout">
+      <article class="lane modeling">
+        <header class="lane-header">
+          <div class="mini-title">Lane 01</div>
+          <h2>输入与建模</h2>
+          <p class="lane-intro">从人类可读文档开始，经过解析、校验、proposal、diff 和 materialize，形成结构候选。</p>
+        </header>
+        <div class="step-list">
+          <section class="step">
+            <div class="index">1</div>
+            <h3>编辑可读需求</h3>
+            <p>用户或 LLM 在 Markdown 层补齐目标、约束、决策和待确认问题。</p>
+            <div class="chip-row">
+              <span class="chip">Readable Markdown</span>
+              <span class="chip">User / LLM</span>
+              <span class="chip">docs/examples/*.md</span>
+            </div>
+          </section>
+          <section class="step">
+            <div class="index">2</div>
+            <h3>解析与结构校验</h3>
+            <p>通过 parse、validate-ir、inspect-ir 把输入变成规范 JSON，并确认当前 YAML IR 合法。</p>
+            <div class="chip-row">
+              <span class="chip">parse</span>
+              <span class="chip">validate-ir</span>
+              <span class="chip">inspect-ir</span>
+            </div>
+          </section>
+          <section class="step">
+            <div class="index">3</div>
+            <h3>proposal / diff / materialize</h3>
+            <p>生成 structured candidate，低风险变更可直接落盘，高风险变更保留待确认。</p>
+            <div class="chip-row">
+              <span class="chip">propose</span>
+              <span class="chip">diff</span>
+              <span class="chip">materialize / sync</span>
+            </div>
+          </section>
+        </div>
+      </article>
+
+      <article class="lane review">
+        <header class="lane-header">
+          <div class="mini-title">Lane 02</div>
+          <h2>审查与决策</h2>
+          <p class="lane-intro">workbench 把 proposal、clarification、feedback、decision 聚合成可审查状态。</p>
+        </header>
+        <div class="step-list">
+          <section class="step">
+            <div class="index">4</div>
+            <h3>聚合工作台</h3>
+            <p>构建 submission evaluator、section coverage、pending questions、feedback inbox 和 decision panel。</p>
+            <div class="chip-row">
+              <span class="chip">workbench</span>
+              <span class="chip">buildWorkbenchView</span>
+              <span class="chip">JSON View</span>
+            </div>
+          </section>
+          <section class="step">
+            <div class="index">5</div>
+            <h3>处理反馈与决策</h3>
+            <p>确认 diff、应用推荐决策、解决 blocker、导出 clarification 模板，并写回 artifact。</p>
+            <div class="chip-row">
+              <span class="chip">Decision Record</span>
+              <span class="chip">Feedback Report</span>
+              <span class="chip">Clarification Template</span>
+            </div>
+          </section>
+          <section class="step">
+            <div class="index">6</div>
+            <h3>提交审查</h3>
+            <p>runLocalDeliveryPipeline 产出 structured candidate、readable projection、feedback、decision 和 handoff。</p>
+            <div class="chip-row">
+              <span class="chip">submit</span>
+              <span class="chip">delivery pipeline</span>
+              <span class="chip">handoff JSON</span>
+            </div>
+          </section>
+        </div>
+      </article>
+
+      <article class="lane delivery">
+        <header class="lane-header">
+          <div class="mini-title">Lane 03</div>
+          <h2>交付与生成</h2>
+          <p class="lane-intro">交付计划和生成都受 compile gate 约束，生成并不是直接跳过治理层。</p>
+        </header>
+        <div class="step-list">
+          <section class="step">
+            <div class="index">7</div>
+            <h3>准备 Git / PR 交接</h3>
+            <p>计划交付阶段、失败点和重试策略，输出 handoff plan 与 PR 草稿。</p>
+            <div class="chip-row">
+              <span class="chip">plan-delivery</span>
+              <span class="chip">Git Handoff</span>
+              <span class="chip">PR Draft</span>
+            </div>
+          </section>
+          <section class="step">
+            <div class="index">8</div>
+            <h3>通过 compile gate</h3>
+            <p>在生成前检查 meta.status、draft items、confirmations、feedback、decisions 和 acceptance mappings。</p>
+            <div class="chip-row">
+              <span class="chip">Compilation Spec</span>
+              <span class="chip">Readiness Report</span>
+              <span class="chip">Blocking Items</span>
+            </div>
+          </section>
+          <section class="step">
+            <div class="index">9</div>
+            <h3>受控代码生成</h3>
+            <p>只有在 gate 通过后，才输出 snapshot、artifacts、compile gate module 和 generated code。</p>
+            <div class="chip-row">
+              <span class="chip">generate</span>
+              <span class="chip">src/generated/</span>
+              <span class="chip">Future OpenCode / WebUI</span>
+            </div>
+          </section>
+        </div>
+      </article>
+    </section>
+
+    <section class="footer-grid">
+      <article class="artifact-card">
+        <div class="mini-title">关键产物</div>
+        <h2 style="margin: 10px 0 12px;">流程里真正稳定可追溯的，是 artifact，不是临时文本输出</h2>
+        <div class="artifact-pills">
+          <span class="artifact-pill">Readable Markdown</span>
+          <span class="artifact-pill">Structured YAML</span>
+          <span class="artifact-pill">Feedback YAML</span>
+          <span class="artifact-pill">Decision YAML</span>
+          <span class="artifact-pill">Clarification Template</span>
+          <span class="artifact-pill">Delivery Handoff JSON</span>
+          <span class="artifact-pill">Generated TS Files</span>
+        </div>
+      </article>
+
+      <aside class="artifact-card">
+        <div class="mini-title">优化焦点</div>
+        <h2 style="margin: 10px 0 12px;">下一阶段最值得优先补的三件事</h2>
+        <div class="focus-pills">
+          <span class="focus-pill">统一 Service API</span>
+          <span class="focus-pill">Provider Runtime 接线</span>
+          <span class="focus-pill">SSE / WebSocket 作业事件流</span>
+        </div>
+        <p style="margin-top: 14px;">这样才能让 VS Code、WebUI 和 OpenCode 共用同一条后端流程，而不是各自维护一套状态机。</p>
+      </aside>
+    </section>
+  </main>
+</body>
+</html>

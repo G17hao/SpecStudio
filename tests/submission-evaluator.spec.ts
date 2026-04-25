@@ -45,6 +45,8 @@ describe("submission evaluator", () => {
     expect(result.summary.canSubmit).toBe(false);
     expect(result.clarificationQuestions.some((question) => question.source === "feedback-report-item")).toBe(true);
     expect(result.blockingReasons.some((reason) => reason.source === "feedback-report-item")).toBe(true);
+    expect(result.blockingReasons.some((reason) => reason.title.includes("Missing dedicated feedback artifact model"))).toBe(false);
+    expect(result.blockingReasons.some((reason) => reason.title.includes("Missing dedicated workbench UI"))).toBe(false);
   });
 
   it("ignores resolved feedback blockers when counting backend blockers", () => {
