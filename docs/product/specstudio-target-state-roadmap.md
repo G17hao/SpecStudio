@@ -13,7 +13,7 @@
 
 当前仓库已经具备：
 
-1. Markdown 可读层与 YAML 结构层双表示
+1. Markdown 规格文档与 YAML 结构状态双表示
 2. parse / diff / materialize / sync / round-trip 稳定链路
 3. submission evaluator、feedback artifact、decision artifact
 4. 本地 submit pipeline 与 compile gate
@@ -66,7 +66,7 @@
 
 必须完成：
 
-1. 工作台能显示当前 intent 仓库分支、最近 handoff、下游代码仓库状态
+1. 工作台能显示当前规格仓库分支、最近 handoff、下游代码仓库状态
 2. 工作台能创建或更新交付分支与 PR 说明草稿
 3. 工作台能接收实现回流并把它挂到 feedback inbox
 
@@ -74,14 +74,14 @@
 
 必须完成：
 
-1. 记录 intent commit ref、structured candidate ref、artifact refs
+1. 记录 spec commit ref、structured state ref、artifact refs
 2. 生成 PR-ready 的结构变更包
 3. 在代码仓库里基于 YAML diff 做增量实现，而不是全量重写
 4. 测试、构建、失败证据和建议路由回写到 feedback report
 
 完成标志：
 
-1. 用户可以在意图仓库提交需求变更
+1. 用户可以在规格仓库提交需求变更
 2. 系统能显式地产生结构 PR / 代码 PR 边界
 3. 实现失败会以 artifact 和路由回流，而不是散在终端输出里
 

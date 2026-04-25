@@ -1,21 +1,28 @@
-﻿# Intent IR 项目可编译性正式审查报告
+﻿# SpecStudio 当前项目规格的正式准入报告
 
 审查日期：2026-03-19
 
 审查对象：
 
-1. [schemas/examples/intent-ir-project.sample.yaml](schemas/examples/intent-ir-project.sample.yaml)
-2. [schemas/examples/intent-ir-project.compilation-template.yaml](schemas/examples/intent-ir-project.compilation-template.yaml)
+1. [docs/examples/intent-ir-project-readable.sample.md](docs/examples/intent-ir-project-readable.sample.md)
+2. [schemas/examples/intent-ir-project.sample.yaml](schemas/examples/intent-ir-project.sample.yaml)
+3. [schemas/examples/intent-ir-project.compilation-template.yaml](schemas/examples/intent-ir-project.compilation-template.yaml)
 
 审查目的：
 
-判断当前项目 IR 在引入 compilation 扩展后，是否已经满足“agent 可在无中间沟通前提下直接产出完整代码”的准入条件。
+判断当前项目样例规格包在引入 compilation 扩展后，是否已经满足“agent 可在无中间沟通前提下直接产出完整代码”的准入条件。
+
+补充说明：
+
+1. 用户主工作面应理解为规格文档
+2. `intent-ir-project.sample.yaml` 在当前原型中承担内部结构状态角色
+3. 本报告回答的是“当前样例规格包是否已通过 gate”，而不是“Intent IR 是否仍是产品主语”
 
 ## 结论
 
 - 审查结果：通过
 - 生成结论：允许在既定 compile gate 下进入完整代码生成阶段
-- 当前状态：顶层状态已进入 `compilable`，规格层、确认状态与验证闭环均已满足当前准入条件
+- 当前状态：顶层状态、确认状态、验证闭环和交付边界均已满足当前准入条件
 
 审查依据：
 
@@ -32,15 +39,26 @@
 
 1. 顶层项目状态已进入 `compilable`
 2. `requiredChecks` 已通过 `npm run build` 与 `npm run test` 验证
-3. draft、unconfirmed 与 open issue 已不再触发当前 compile gate 的拒绝条件
+3. draft、unconfirmed、open issue 与当前轮 blocker 均不再触发 compile gate 的拒绝条件
+4. 规格文档、内部结构状态与 compilation policy 的角色边界已经闭合
 
-## 详细阻塞项
+## 详细判定
+
+### P0. 规格包边界已经闭合
+
+发现：
+
+- 当前样例同时提供规格文档、内部结构状态与 compilation 模板，已经不再只有“概念表达”，而是具备了可执行的规格包形态。
+
+影响：
+
+- 这说明当前输入已从“仅供讨论的规格草稿”提升为“可进入 compile gate 审查的正式规格包”。
 
 ### P0. 项目级状态已进入 compilable
 
 发现：
 
-- meta.status 已从 `active` 提升为 `compilable`，见 [schemas/examples/intent-ir-project.sample.yaml](schemas/examples/intent-ir-project.sample.yaml#L6)
+- meta.status 已进入 `compilable`，见 [schemas/examples/intent-ir-project.sample.yaml](schemas/examples/intent-ir-project.sample.yaml#L6)
 
 影响：
 
@@ -51,70 +69,48 @@
 1. 后续若扩大 compile target，应重新审查 gate 与验证条件
 2. 保持 `compilable` 仅对当前已验证边界生效
 
-### P1. draft gate 已收缩到二阶段保留对象之外
-
-#### domainObjects
+### P1. draft 与 unconfirmed 阻塞已解除
 
 发现：
 
-- 关键实现对象中的编辑工作台、同步器、Agent 执行层和五个核心 agent 已提升为 active，不再构成当前轮主要阻塞来源。
-- 三个非核心 agent 仍保持 draft，但已被明确登记为 `allowedDraftItemIds`，因此不再阻塞当前 compile gate，见 [schemas/examples/intent-ir-project.compilation-template.yaml](schemas/examples/intent-ir-project.compilation-template.yaml#L138)
+- compilation 扩展仍保留 `blockOnUnconfirmedItems: true`，见 [schemas/examples/intent-ir-project.compilation-template.yaml](schemas/examples/intent-ir-project.compilation-template.yaml#L146)
+- 当前核心实现对象、五个 MVP 核心 agent，以及三个非核心保留 agent 已按当前轮规则收敛为允许状态
 
 影响：
 
-- 当前 draft gate 已不再是首要阻塞来源；它只保留对当前 compile target 必需对象的约束。
+- gate 没有被放松，而是当前样例已经满足了 gate；这意味着生成仍然是受控的，而不是无条件放行。
 
-#### 其他关键 section
-
-发现：
-
-- behaviors、interfaces、acceptance、constraints、decisions 的关键条目均已收敛到当前轮所需状态，不再构成主要阻塞来源。
-
-影响：
-
-- 当前编译就绪阻塞已从“规格是否闭合”转向“顶层状态是否允许准入”。
-
-### P1. unconfirmed 阻塞已解除
-
-发现：
-
-- compilation 扩展规定 `blockOnUnconfirmedItems: true`，见 [schemas/examples/intent-ir-project.compilation-template.yaml](schemas/examples/intent-ir-project.compilation-template.yaml#L146)
-- 当前核心 domainObjects、五个 MVP 核心 agent，以及三个非核心保留 agent 均已转为 `confirmation: user-confirmed`，不再存在这一轮的主要 unconfirmed 阻塞。
-
-影响：
-
-- `blockOnUnconfirmedItems` 仍然有效，但当前主样例已不再被 unconfirmed 条目直接阻塞。
-
-### P1. open issue 阻塞已解除
+### P1. open issue 与 blocker 阻塞已解除
 
 发现：
 
 - compilation 扩展仍规定 `blockOnOpenIssues: true`，见 [schemas/examples/intent-ir-project.compilation-template.yaml](schemas/examples/intent-ir-project.compilation-template.yaml#L147)
-- 但当前 4 个 open issue 已全部进入 `resolved` 状态，不再构成这一轮的主要阻塞来源，见 [schemas/examples/intent-ir-project.sample.yaml](schemas/examples/intent-ir-project.sample.yaml#L734)
+- 当前关键 open issue 已进入 `resolved` 状态，不再构成这一轮的主要阻塞来源
 
 影响：
 
-- open issue 这类阻塞条件已在当前轮解除。
+- 规格包已经从“仍有边界悬而未决”转为“在当前目标范围内可以执行”。
 
 ### P1. validation policy 已在仓库中闭合
 
 发现：
 
 - validation policy 要求 `npm run build` 与 `npm run test`，见 [schemas/examples/intent-ir-project.compilation-template.yaml](schemas/examples/intent-ir-project.compilation-template.yaml#L126)
-- 当前 compilation artifact 声明需要测试文件 `tests/compile-readiness.spec.ts`，见 [schemas/examples/intent-ir-project.compilation-template.yaml](schemas/examples/intent-ir-project.compilation-template.yaml#L68)
-- 当前仓库已提供 `test` 脚本与测试文件，并且 `npm run build`、`npm run test` 已通过。
+- 当前仓库已提供对应脚本与测试文件，并且这两项检查已经通过
 
 影响：
 
 - `requiredChecks` 已具备可证通过的事实基础，不再构成当前轮的主要阻塞来源。
 
-说明：
+### P1. 交付治理链路已经就位
 
-- 当前验证闭环已经建立完成，后续只需在顶层状态机上完成最终准入切换。
+发现：
 
-结论：
+- 当前仓库不仅有结构状态和 compile gate，还已经具备 feedback、decision、handoff 这类治理 artifact 的原型能力
 
-- 该项已完成，不再构成阻塞。
+影响：
+
+- 这意味着当前样例进入生成后，失败与新增决策可以继续回流，而不是把 compile gate 当作一次性开关。
 
 ## 机器门槛判定
 
@@ -123,6 +119,7 @@
 1. 顶层项目状态已进入 `compilable`
 2. `requiredChecks` 已可证通过
 3. compile gate 已收敛到当前目标边界
+4. 规格文档、结构状态与治理 artifact 的职责边界已闭合
 
 因此当前输出为：
 
@@ -134,24 +131,17 @@
 
 ## 推荐的下一步
 
-当前最合适的下一步已经从“解阻塞”转为“在既定边界内执行生成或继续扩展编译目标”。
+当前最合适的下一步已经从“解阻塞”转为“在既定边界内执行生成，并继续提高生成执行质量”。
 
 建议优先处理这一组：
 
 1. 在当前 compile gate 下执行下一轮代码生成
 2. 对生成结果继续补充更细粒度测试
-3. 如需纳入二阶段 agent，再重新审查 compile gate
-
-因为这三项分别影响：
-
-1. 是否把已通过的准入状态转化为实际工程产出
-2. 是否继续提升生成结果的可信度
-3. 是否在扩边界时保持当前准入质量
+3. 将实现阶段的新问题继续回写到 feedback / decision artifact
+4. 如需纳入二阶段 agent，再重新审查 compile gate
 
 ## 最终结论
 
-当前项目 IR 在补入 compilation 扩展后，已经完成从“可被正式审查”到“正式通过准入”的状态切换。
+当前项目样例规格包在补入 compilation 扩展后，已经完成从“可被正式审查”到“正式通过准入”的状态切换。
 
-这说明当前系统已经不只是能指出为什么不能生成，而是已经具备在明确边界内进入完整代码生成的资格。
-
-后续工作重点应转为生成执行质量，而不再是 compile-readiness 解阻塞。
+这说明当前系统已经不只是能指出为什么不能生成，而是已经具备在明确边界内进入完整代码生成的资格。后续工作重点应转为生成执行质量与回流治理，而不再是 compile-readiness 解阻塞。

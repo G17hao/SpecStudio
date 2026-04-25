@@ -1,8 +1,8 @@
-# SpecStudio 从 Intent IR 导向重构为 Spec-first 导向的建议
+# SpecStudio 从 Intent IR 导向重构为 Spec-first 导向的方案
 
 ## 1. 结论
 
-这个项目最值得做的重构，不是继续扩写 Intent IR，而是把产品主语从“Intent IR 系统”切换为“需求收敛与规格生成系统”。
+这个项目当前采用的重构方向，不是继续扩写 Intent IR，而是把产品主语从“Intent IR 系统”切换为“需求收敛与规格生成系统”。
 
 更准确地说：
 
@@ -20,7 +20,7 @@ SpecStudio 的目标，是把用户输入的模糊需求，逐步收敛为一份
 
 ### 2.1 当前 IR-first 口径的主要问题
 
-从现有 README 和产品文档看，当前叙事仍然以 Intent IR 为中心。这会带来四类问题：
+从重构前的 README 和产品文档看，旧叙事仍然以 Intent IR 为中心。这会带来四类问题：
 
 1. 用户会被暗示需要理解并维护结构化 IR
 2. 产品目标容易从“收敛需求”滑向“维护一套中间表示”
@@ -103,7 +103,7 @@ Intent IR 如果保留，应该退居幕后，作为内部结构化 shadow model
 
 ## 4. 重构后的分层模型
 
-建议把系统分成四层，而不是继续把“文档、IR、工作台、生成”混在同一叙事里。
+系统应分成四层，而不是继续把“文档、IR、工作台、生成”混在同一叙事里。
 
 ### 4.1 规格文档层
 
@@ -142,7 +142,7 @@ Intent IR 如果保留，应该退居幕后，作为内部结构化 shadow model
 2. 进行 diff、risk、confirmation、validation
 3. 为 workbench、submit pipeline、generate 提供机器可消费状态
 
-建议改名：
+推荐对外命名：
 
 1. 不再对外称为 Intent IR 主体
 2. 对内可改称 `SpecState`、`SpecGraph` 或 `StructuredSpecState`
@@ -162,7 +162,7 @@ Intent IR 如果保留，应该退居幕后，作为内部结构化 shadow model
 
 这次重构不应该是重写，而应该是“重命名产品中心、保留技术底座”。
 
-### 5.1 建议保留的能力
+### 5.1 应保留的能力
 
 这些模块不但不该删，反而应成为 Spec-first 的底座：
 
@@ -176,7 +176,7 @@ Intent IR 如果保留，应该退居幕后，作为内部结构化 shadow model
 
 理由很简单：这些模块已经在做规格收敛、审查、交付和执行准备，只是名字和产品口径仍然绑在 Intent IR 上。
 
-### 5.2 建议降级的对象
+### 5.2 应降级的对象
 
 以下内容不应再是对用户的主叙事：
 
@@ -195,24 +195,24 @@ Intent IR 如果保留，应该退居幕后，作为内部结构化 shadow model
 
 ### 6.1 文档层重构
 
-建议新增或调整文档口径：
+文档口径调整要求：
 
 1. 用 `SpecStudio` 取代 `Intent IR` 作为产品主名词
-2. 把 `intent-ir-product-definition.md` 视为历史底座文档，而不是当前产品定义
-3. 新增一份真正的 `Spec-first` 产品定义文档
-4. 把 Intent IR 相关文档改为“内部结构底座”或“历史设计底稿”分类
+2. 把 `intent-ir-product-definition.md` 重写为当前产品定义，而不是继续作为旧口径文档
+3. 用 README 和 `docs/product/` 统一承载 Spec-first 产品口径
+4. 把 Intent IR 相关文档重新解释为“内部结构底座”或“历史设计底稿”分类
 
-建议目录调整为：
+目录分工应为：
 
-1. `docs/product/` 下放产品口径与重构建议
+1. `docs/product/` 下放产品口径与重构方案
 2. `docs/specs/` 下保留 IR/State schema 与内部协议
 3. `docs/architecture/` 下说明 Spec 文档、shadow state、workbench、delivery 的关系
 
 ### 6.2 文件与命名层重构
 
-建议逐步把“IR 暴露名”改成“Spec 暴露名”，但内部兼容一段时间。
+接下来应逐步把“IR 暴露名”改成“Spec 暴露名”，但内部兼容一段时间。
 
-建议映射如下：
+推荐映射如下：
 
 1. `Intent IR` -> `Structured Spec State`
 2. `readable` -> `spec document`
@@ -230,7 +230,7 @@ Intent IR 如果保留，应该退居幕后，作为内部结构化 shadow model
 
 ### 6.3 运行时模块重构
 
-建议对现有代码做“职责重命名”，而不是立即大改逻辑。
+更合适的做法是对现有代码做“职责重命名”，而不是立即大改逻辑。
 
 建议的新职责视图：
 
@@ -263,11 +263,11 @@ Spec-first 模式下，用户主流程应改成下面这样：
 
 ### 8.1 CLI 迁移策略
 
-建议 CLI 迁移分两步。
+CLI 迁移应分两步。
 
 第一步：保留旧命令，同时新增 Spec-first 别名。
 
-建议新增别名：
+可新增别名：
 
 1. `intent parse` -> `spec parse`
 2. `intent validate-ir` -> `spec validate-state`
@@ -295,7 +295,7 @@ Spec-first 模式下，用户主流程应改成下面这样：
 2. diff / proposal / decision / feedback 作为侧边审查面板
 3. 结构状态 YAML 只在高级模式或调试模式下显示
 
-## 9. 建议的分阶段执行计划
+## 9. 分阶段执行计划
 
 ### 阶段 0：冻结旧口径，新增新口径
 
@@ -303,7 +303,7 @@ Spec-first 模式下，用户主流程应改成下面这样：
 
 动作：
 
-1. 新增 Spec-first 产品定义与重构建议文档
+1. 完成 Spec-first 产品定义与重构方案文档
 2. README 把 SpecStudio 明确描述为需求收敛与规格生成系统
 3. 旧的 Intent IR 文档继续保留，但标注为内部底座或历史定义
 

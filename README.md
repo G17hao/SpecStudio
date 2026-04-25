@@ -1,10 +1,8 @@
 ﻿# SpecStudio
 
-SpecStudio 是一个需求编辑器：用户与 LLM 一起编辑需求、补齐约束，并将结果整理成可交付给后端实现的规格。
+SpecStudio 是一个 Spec-first 的需求收敛与交付工作台：用户与 LLM 一起把模糊需求整理为精确、可审阅、可实现、可验收的规格文档，系统再把这份规格投影为内部结构状态，用于校验、diff、审查、交付和受控生成。
 
-当前仓库仍保留较多 Intent IR 文档和 CLI 原型，因为 Intent IR 依然是 SpecStudio 内部用于结构化、校验、同步需求状态的技术底座。
-
-## Intent IR Notes
+当前仓库仍保留较多 Intent IR 命名的协议、schema 和 CLI 命令。这些对象现在应理解为 SpecStudio 的内部结构化底座，而不是用户主工作面。
 
 ## 目录
 
@@ -19,11 +17,14 @@ SpecStudio 是一个需求编辑器：用户与 LLM 一起编辑需求、补齐�
 - `docs/specs/intent-ir-core.md`: 通用 Intent IR Core 协议草案
 - `docs/specs/intent-ir-compilable-project-extension.md`: 从设计意图进入完整代码生成所需的可编译工程扩展
 - `docs/specs/intent-ir-readable-to-structured-mapping.md`: 可读文档层与结构层字段映射
-- `docs/product/intent-ir-product-definition.md`: 项目定义与产品口径
-- `docs/product/intent-ir-mvp-plan.md`: 第一阶段 MVP 功能清单
-- `docs/product/intent-ir-compile-readiness-review.md`: 直接代码生成前的可编译性审查与当前样例结论
-- `docs/product/specstudio-spec-first-refactor.md`: 把当前仓库从 Intent IR 导向调整为 Spec-first 导向的重构建议
+- `docs/product/intent-ir-product-definition.md`: SpecStudio 的产品定义与 Spec-first 口径
+- `docs/product/intent-ir-mvp-plan.md`: Spec-first MVP 范围、交互边界与能力清单
+- `docs/product/intent-ir-compile-readiness-review.md`: 规格何时允许直接进入实现/生成链路的审查规则
+- `docs/product/intent-ir-project-compile-readiness-report.md`: 当前项目样例在 compile gate 下的正式准入报告
+- `docs/product/specstudio-spec-first-refactor.md`: 把当前仓库从 Intent IR 导向调整为 Spec-first 导向的重构方案
 - `docs/product/specstudio-operation-flow.md`: SpecStudio 当前 CLI / Workbench / 交付 / 生成链路的详细操作说明
+- `docs/product/specstudio-requirements-editor-mvp.md`: SpecStudio 需求编辑器 MVP 的界面、状态流与 agent 分工
+- `docs/product/specstudio-target-state-roadmap.md`: 从当前底座推进到日常可用 Spec-first 工作台的路线图
 - `docs/architecture/intent-ir-core-and-extension-architecture.md`: Core + Domain Extension 架构设计
 - `docs/architecture/intent-ir-bidirectional-sync-rules.md`: 可读文档层与结构层的双向同步规则
 - `docs/architecture/intent-ir-minimal-synchronizer-design.md`: 最小同步器的数据流与模块结构设计
@@ -44,19 +45,19 @@ SpecStudio 是一个需求编辑器：用户与 LLM 一起编辑需求、补齐�
 - `schemas/examples/intent-ir-project.sample.yaml`: Intent IR 项目自身的结构清单层示例
 - `schemas/examples/intent-ir-project.compilation-template.yaml`: 进入完整代码生成前必须补齐的 compilation 扩展模板
 
-## CLI 原型
+## CLI 与运行时原型
 
-当前仓库已加入一个最小 TypeScript CLI 原型，现阶段主要用于验证 SpecStudio 背后的 Intent IR 能力，已覆盖以下能力：
+当前仓库已加入一个最小 TypeScript CLI / runtime 原型，现阶段主要用于验证 SpecStudio 背后的“规格文档 + 内部结构状态 + 治理 artifact”闭环，已覆盖以下能力：
 
-1. 可读 Markdown 文档解析为规范化 JSON
-2. YAML IR 的加载、校验、概要检查、编排与交付计划
-3. 可读文档层到结构清单层的提案、差异、materialize 与 sync
-4. 在 compile gate 通过后，将结构化 IR 生成到 `src/generated/` 下的受控代码产物
+1. 可读 Markdown 规格文档解析为规范化 JSON
+2. 内部结构状态 YAML 的加载、校验、概要检查、编排与交付计划
+3. 规格文档到结构状态的提案、差异、materialize 与 sync
+4. 在 compile gate 通过后，将结构化状态生成到 `src/generated/` 下的受控代码产物
 5. 聚合出需求工作台后端视图，将待确认问题、结构化 diff、开放问题与决策入口汇总为单一 JSON
 6. 校验与摘要化实现反馈报告、决策记录，并将其接入工作台聚合视图
 7. 用正式 schema + 语义校验双层方式验证反馈报告和决策记录
 
-当前可直接运行的是 CLI 原型，不是 Web 前端或专用编辑器。
+当前可直接运行的是 CLI 与 VS Code workbench 原型，不是独立 Web 前端或最终形态的专用编辑器。
 
 ## 首次运行
 
@@ -97,13 +98,13 @@ npm run parse -- docs/examples/intent-ir-project-readable.sample.md
 npm run parse -- docs/examples/intent-ir-project-readable.sample.md --out build/parsed.json
 ```
 
-校验 IR：
+校验内部结构状态：
 
 ```bash
 npm run validate:ir -- schemas/examples/intent-ir-project.sample.yaml
 ```
 
-查看 IR 摘要：
+查看内部结构状态摘要：
 
 ```bash
 npm run inspect:ir -- schemas/examples/intent-ir-project.sample.yaml

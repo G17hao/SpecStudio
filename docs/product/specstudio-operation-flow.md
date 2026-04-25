@@ -1,495 +1,257 @@
-# SpecStudio 项目操作流程详解
 
-## 1. 文档目标
+# SpecStudio 操作流程
 
-这份文档面向两类读者：
+## 1. 目标
 
-1. 想快速上手当前仓库，跑通从可读需求到结构化规格、审查、交付与生成链路的人
-2. 想理解 SpecStudio 当前实现边界，并据此继续扩展 WebUI、后端服务或 OpenCode 执行层的人
+这份文档说明 SpecStudio 在当前仓库中的标准操作方式：如何把模糊需求收敛成规格文档，如何通过 workbench 和 compile gate 做审查，如何把实现反馈回流到同一份规格治理链路中。
 
-本文只描述当前仓库里已经存在的操作流程，不假设任何尚未落地的后端服务。
+核心原则只有一句话：
 
-一句话概括当前实现：
+用户围绕规格文档工作，系统围绕内部结构状态和治理 artifact 运行。
 
-用户先编辑可读需求 Markdown，系统再把它解析、映射到结构化 Intent IR，生成 diff 和 proposal，聚合进工作台做审查，随后产出 feedback、decision、handoff 等 artifact，最后在 compile gate 通过后执行受控代码生成。
+## 2. 核心对象
 
-## 2. 核心输入与输出
+当前工作流至少围绕五类对象展开。
 
-当前项目围绕一组固定 artifact 运转。理解这些文件，比理解某个单独命令更重要。
+### 2.1 规格文档
 
-| Artifact | 常见路径 | 作用 | 主要生产者 |
-| --- | --- | --- | --- |
-| 可读需求文档 | `docs/examples/intent-ir-project-readable.sample.md` | 用户和 LLM 共编辑的自然语言需求层 | 用户、编辑器、LLM |
-| 结构化 Intent IR | `schemas/examples/intent-ir-project.sample.yaml` | 机器可校验、可 diff、可生成的结构层真相源 | synchronizer、人工确认 |
-| 实现反馈报告 | `schemas/examples/specstudio-implementation-feedback.sample.yaml` | 从实现阶段回写的 blocker、evidence、route 建议 | delivery pipeline、实现侧回写 |
-| 决策记录 | `schemas/examples/specstudio-decision-record.sample.yaml` | 记录待确认决策、推荐选项、确认历史 | delivery pipeline、workbench 审查 |
-| 交付交接包 | `build/specstudio/delivery-handoff.json` | 告诉下游当前状态、下一跳、Git 准备度 | delivery pipeline |
-| 生成输出 | `src/generated/` 或 `build/specstudio/generated/` | compile gate 通过后的受控产物 | generator |
+用途：用户主工作面。
 
-可以把这套系统理解成：
+承载内容：
 
-1. `Markdown` 是人类友好的输入层
-2. `YAML IR` 是系统的结构化真相层
-3. `feedback / decision / handoff` 是流程治理层
-4. `generated output` 是交付层
+1. 背景与目标
+2. 非目标
+3. 用户场景或运行场景
+4. 功能需求
+5. 约束与边界
+6. 验收标准
+7. 待确认问题
+8. 关键决策摘要
 
-## 3. 两条实际操作入口
+### 2.2 内部结构状态
 
-### 3.1 CLI 入口
+用途：系统内部 canonical state。
 
-CLI 是当前仓库最完整、最稳定的操作入口。入口文件是 `src/cli.ts`，核心命令包括：
+承载内容：
 
-1. `parse`
-2. `validate-ir`
-3. `inspect-ir`
-4. `propose`
-5. `diff`
-6. `materialize`
-7. `sync`
-8. `workbench`
-9. `evaluate-submission`
-10. `submit`
-11. `generate`
-12. `plan-delivery`
+1. 稳定 `id`
+2. section 与关系
+3. `status`、`confirmation`、`maturity`
+4. 风险、来源和验证映射
+5. compile gate 所需的机器可消费字段
 
-CLI 适合：
+补充说明：
 
-1. 本地调试流程
-2. 编排脚本或 CI 验证
-3. 明确查看每个阶段的 JSON/YAML 输出
+1. 它仍然沿用部分 Intent IR 命名，但在产品口径中应视为内部 shadow state
+2. 普通用户不应被要求直接维护它
 
-### 3.2 VS Code Workbench 入口
+### 2.3 实现反馈报告
 
-VS Code 扩展入口在 `src/extension.ts`。它不是一套独立逻辑，而是把 runtime 聚合结果渲染成侧边栏工作台。
+用途：承接实现阶段发现的阻塞、失败证据和回流建议。
 
-当前工作台可以做这些事：
+### 2.4 决策记录
 
-1. 刷新并展示 workbench 聚合视图
-2. 运行 submit review
-3. 应用低风险结构变更
-4. 单项确认 diff
-5. 应用推荐决策
-6. 批量或单项标记 feedback blocker 已处理
-7. 导出 clarification 模板
-8. 生成 Git handoff / PR draft
-9. 打开独立的 LLM provider 设置弹窗
+用途：承接产品经理 LLM 和用户确认后的方案选择。
 
-如果你是第一次读这个项目，优先把 CLI 跑通，再回头看 VS Code 面板会更容易理解。
+### 2.5 交付交接包
 
-## 4. 标准操作流程
+用途：把一次 submit review 的结果整理为可交付给下游实现链路的对象。
 
-下面这条链路就是当前项目最真实的运行方式。
+## 3. 标准操作流程
 
-### 4.1 初始化环境
+### 3.1 输入采集与范围收敛
 
-先安装依赖并确认仓库处于可运行状态：
+起点通常是以下任意一种：
 
-```bash
-npm install
-npm run smoke:first-run
-npm test
-```
+1. 用户直接给出一段模糊需求
+2. 用户修改现有规格文档
+3. 实现团队回传 blocker、失败或设计选择
+4. 产品经理 LLM 提出新的澄清问题或备选方案
 
-这一步的意义不是“构建 UI”，而是确认三条底层链路都可用：
+此阶段系统要做的事：
 
-1. Markdown 解析链路
-2. YAML 结构化校验链路
-3. runtime / CLI / 测试链路
+1. 识别需求范围和目标边界
+2. 找出明显缺项与自相矛盾之处
+3. 把信息整理回规格文档，而不是先要求用户填结构字段
 
-### 4.2 准备输入文件
+阶段产物：
 
-当前最小闭环至少需要两份输入：
+1. 初版或更新后的规格文档
+2. 待确认问题列表
 
-1. 一份可读需求文档
-2. 一份结构化 Intent IR YAML
+### 3.2 编写与修改规格文档
 
-典型样例就是：
+用户主流程应始终以规格文档为中心。
 
-1. `docs/examples/intent-ir-project-readable.sample.md`
-2. `schemas/examples/intent-ir-project.sample.yaml`
+推荐做法：
 
-在真实项目里，推荐把它们理解为：
+1. 先补齐目标、非目标、场景、功能、约束和验收
+2. 对仍不确定的内容显式写出待确认问题
+3. 对高风险变化保留清晰的上下文和原因
 
-1. 可读文档负责表达意图、上下文、待确认问题、面向人阅读的结构
-2. 结构层负责表达稳定字段、校验规则、生成映射和状态机
+不推荐做法：
 
-### 4.3 解析与基础校验
+1. 先去编辑 YAML 再回头解释给用户
+2. 用聊天记录代替规格文档本身
+3. 把实现阶段的 blocker 留在终端或临时讨论里
 
-第一阶段先不要急着 sync 或 generate，而是先确认输入是否可被系统理解。
+### 3.3 投影为内部结构状态
 
-推荐按这个顺序运行：
+当规格文档发生变化后，系统会将其投影为结构状态。
 
-```bash
-npm run parse -- docs/examples/intent-ir-project-readable.sample.md
-npm run validate:ir -- schemas/examples/intent-ir-project.sample.yaml
-npm run inspect:ir -- schemas/examples/intent-ir-project.sample.yaml
-```
+这一步的目标不是替代规格文档，而是为了：
 
-这三步分别解决三个问题：
+1. 维持稳定 `id` 与关系语义
+2. 做字段级 diff 和风险分级
+3. 为 workbench、submit、delivery、generate 提供稳定输入
 
-1. `parse`：Markdown 有没有被稳定解析成规范 JSON
-2. `validate:ir`：当前 YAML 结构层是否合法
-3. `inspect:ir`：当前结构层的大致摘要和状态是什么
+当前仓库中与这一步相关的能力包括：
 
-如果这一步就失败，后面的 workbench、submit 和 generate 都不值得继续跑。
+1. parse
+2. diff
+3. materialize
+4. sync
 
-### 4.4 生成 proposal、diff 与 materialize 候选
+### 3.4 workbench 审查
 
-这是 SpecStudio 的核心阶段之一。系统不会直接粗暴覆盖结构层，而是先从 readable 推导出 proposed document，再计算 diff 和 proposal。
+当规格文档和结构状态准备好后，workbench 负责把当前轮最重要的信息汇总出来。
 
-相关命令：
+它至少应显示：
 
-```bash
-npm run propose -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml
-npm run diff:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml
-npm run materialize -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/materialized.yaml
-npm run sync:intent -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out build/.copilot/synced.yaml
-```
-
-这四个动作的职责并不相同：
-
-1. `propose`：把高风险或需确认的变更整理成 proposal
-2. `diff`：展示 readable 与 structured 的差异
-3. `materialize`：只应用允许直接落盘的变更，保留高风险变更为待确认项
-4. `sync`：执行完整同步流程，并给出最终状态
-
-当前 synchronizer 的重要设计是：
-
-1. 低风险变更可以直接 materialize
-2. 高风险变更会被标记为 `requiresConfirmation`
-3. 不支持的可读块会被显式记为 `unsupportedReadableBlocks`
-
-这避免了 LLM 或人工编辑对结构层的“静默破坏”。
-
-### 4.5 聚合工作台视图
-
-当 diff、proposal、草案问题、feedback 和 decision 分散在多个 artifact 时，实际使用成本会迅速上升。所以项目提供了 `workbench` 聚合层。
-
-命令：
-
-```bash
-npm run workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml
-```
-
-`buildWorkbenchView` 会把这些内容合到一份 JSON：
-
-1. submission evaluator 结果
-2. 草案阶段与 section coverage
+1. 本轮规格变化摘要
+2. 高风险 diff
 3. 待确认问题
-4. structured diff preview
-5. feedback inbox
-6. decision panel
-7. delivery handoff 预览
-8. next actions
+4. 当前 blocker 和反馈 inbox
+5. 待决策事项
+6. 推荐下一步动作
 
-这一步很关键，因为它是当前 VS Code 工作台和未来 WebUI 的共同后端视图。
+这一阶段的关键价值是：
 
-### 4.6 执行提交审查
+1. 不让用户自己推断“现在应该改规格、做决策，还是进入交付”
+2. 把结构状态的复杂性隐藏在审查结果后面，而不是直接暴露为主界面
 
-如果你要模拟一次“从规格进入交付准备”的流程，就需要跑 submit pipeline。
+### 3.5 submit review 与交付交接
 
-命令：
+当当前轮规格已经足够稳定时，进入 submit review。
 
-```bash
-npm run submit -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out-structured build/submitted.yaml --out-readable build/submitted-readable.md --out-feedback build/submitted-feedback.yaml --out-decision build/submitted-decision.yaml --out-handoff build/delivery-handoff.json
-```
+submit review 需要回答：
 
-这一步内部会做的事情是：
+1. 当前规格是否允许提交给实现链路
+2. 还缺哪些确认、决策或验证
+3. 本轮交付边界是什么
+4. 下游执行器需要拿到哪些 artifact
 
-1. 先执行 `evaluateSubmission`
-2. 生成结构候选 `structured candidate`
-3. 导出可读投影 `readable projection`
-4. 更新 feedback report
-5. 更新 decision record
-6. 生成 delivery handoff
-7. 如果提供 compilation spec 并显式开启，还可以继续进入 generate
+理想输出是一个 handoff package，其中包含：
 
-当前 submit pipeline 是最接近“后端总流程”的实现。
+1. 规格文档引用
+2. 结构状态引用
+3. feedback / decision artifact 引用
+4. compile gate 结论
+5. 下一跳建议
 
-### 4.7 在工作台中处理反馈与决策
+### 3.6 实现执行与 compile gate
 
-如果你使用 VS Code 面板，当前真实可执行的操作主要有五类：
+实现执行器不应直接从聊天上下文起步，而应从 handoff package 起步。
 
-1. `Submit review`
-2. `Apply low-risk patch`
-3. `Apply diff item`
-4. `Apply recommended decisions`
-5. `Resolve feedback`
+这一阶段必须遵守：
 
-对应的效果分别是：
+1. 只在 compile gate 允许的边界内生成或修改代码
+2. 执行构建、测试和必要验证
+3. 对失败、风险或新增决策产出显式反馈
 
-1. 运行本地交付流水线并写回 artifact
-2. 将低风险结构变更直接写回 structured YAML
-3. 对单个 diff 做显式确认后写回结构层，并联动 decision record
-4. 将 decision record 中有推荐选项的决策批量确认
-5. 将 feedback blocker 标记为已处理或重新打开
+compile gate 关注的不是“模型觉得差不多”，而是：
 
-这说明当前工作台已经不是纯展示页面，而是一个最小可操作的 artifact 审查器。
+1. 规格是否闭合
+2. 工程边界是否明确
+3. 验证要求是否可执行
+4. 失败后是否能回流
 
-### 4.8 导出 clarification 模板
+### 3.7 反馈回流与决策处理
 
-当系统发现 blocker、未确认决策或重要澄清问题时，可以导出 clarification 模板。
+当实现阶段发现问题时，正确路径不是直接去改代码或聊天记录，而是先回流 artifact。
 
-当前 VS Code 工作台会写出：
+标准处理顺序应为：
 
-1. `build/specstudio/clarification-template.md`
+1. 实现执行器写入 feedback report
+2. 产品经理 LLM 把反馈整理为待决策项或方案比较
+3. 用户确认后更新决策记录
+4. 规格文档与结构状态再次收敛
 
-这一步很适合作为后续 OpenCode / WebUI / 工单系统的接入点，因为它已经把“还缺什么信息”结构化整理出来了。
+这样可以保证：
 
-### 4.9 生成 Git / PR 交付计划
+1. 所有实现阶段的新发现都回到规格治理体系中
+2. 不会把“实现层的偶然判断”直接伪装成最终需求结论
 
-当前仓库还没有真实的 Git 自动执行器，但已经有交付计划生成逻辑。
+### 3.8 再提交与受控生成
 
-命令：
+完成一轮反馈与决策之后，流程会再次进入：
 
-```bash
-npm run plan:delivery -- schemas/examples/intent-ir-project.sample.yaml --intent-commit abc123 --code-target main
-```
+1. 规格文档更新
+2. 结构状态更新
+3. workbench 审查
+4. submit review
+5. 受控执行
 
-它会生成一份 Git 驱动交付计划，包括：
+这就是 SpecStudio 的日常循环：
 
-1. 结构层提交引用
-2. 代码补丁引用
-3. 阶段列表
-4. 失败点
-5. 重试策略
+规格收敛 -> 审查 -> 交付 -> 实现反馈 -> 决策 -> 再收敛。
 
-VS Code 工作台里对应的是 `prepareGitDelivery`，它会把 Git handoff plan 和 PR draft 写到 `build/specstudio/`。
+## 4. 当前仓库中的能力映射
 
-### 4.10 compile gate 与受控代码生成
+当前原型里，主要能力可按下面理解：
 
-如果结构层已经足够完整，就可以带着 compilation spec 进入生成阶段。
+1. `parse` / `validate:ir` / `inspect:ir`：解析和检查内部结构状态
+2. `diff:intent` / `materialize` / `sync:intent`：把规格文档变化映射到结构状态
+3. `workbench`：聚合当前轮审查信息
+4. `evaluate:submission`：给出提交前评估结果
+5. `submit`：产出交付交接对象
+6. `generate:code`：在 compile gate 允许时执行受控生成
 
-命令：
+补充说明：
 
-```bash
-npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml
-```
+1. 当前命令面仍保留部分历史命名
+2. 在产品解释层面，应优先使用“规格文档”“结构状态”“交付交接包”这类术语
 
-如果还希望把实现反馈和待决策项也纳入 gate：
+## 5. 角色边界
 
-```bash
-node dist/cli.js generate schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml
-```
+### 5.1 用户
 
-当前 generator 会先做 compile readiness 检查，再决定是否写出生成文件。典型阻塞项包括：
+职责：编辑规格、确认高风险变更、做关键决策。
 
-1. `meta.status` 不是 `compilable`
-2. draft 条目未被允许跳过
-3. required confirmations 未满足
-4. open issues 未解决
-5. acceptance mapping 缺失
-6. feedback blockers 未解决
-7. pending decisions 未解决
+### 5.2 规格编辑 agent
 
-这说明 generate 不是“直接交给模型写代码”，而是“先过治理规则，再输出受控产物”。
+职责：帮助补齐规格文档、生成澄清问题、提出低风险改写。
 
-## 5. 一条最短可执行路径
+### 5.3 审查 agent
 
-如果你只是想最快理解整个项目，推荐按下面顺序操作：
+职责：识别缺项、冲突、风险和 compile gate 阻塞项。
 
-```bash
-npm install
-npm test
-npm run workbench -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --stage draft --feedback schemas/examples/specstudio-implementation-feedback.sample.yaml --decision schemas/examples/specstudio-decision-record.sample.yaml
-npm run submit -- docs/examples/intent-ir-project-readable.sample.md schemas/examples/intent-ir-project.sample.yaml --out-structured build/submitted.yaml --out-readable build/submitted-readable.md --out-feedback build/submitted-feedback.yaml --out-decision build/submitted-decision.yaml --out-handoff build/delivery-handoff.json
-npm run generate:code -- schemas/examples/intent-ir-project.sample.yaml schemas/examples/intent-ir-project.compilation-template.yaml
-```
+### 5.4 产品经理 LLM
 
-这条路径的意义是：
+职责：整理实现反馈、归纳备选方案、形成待决策项。
 
-1. 先确认仓库健康
-2. 再看工作台如何聚合状态
-3. 再看 submit 如何产出 artifact
-4. 最后看 generate 如何被 compile gate 管住
+### 5.5 实现执行器
 
-## 6. 模块接力关系
+职责：基于 handoff package 推进代码、测试和验证，并把新问题回写为 artifact。
 
-如果从代码结构理解整个流程，可以按下面的模块顺序看：
+## 6. 推荐操作纪律
 
-1. `src/readable/parseReadable.ts`
-   负责把 Markdown 变成规范化可读文档结构
-2. `src/runtime/synchronizer.ts`
-   负责 readable 和 structured IR 之间的 proposal、diff、materialize、sync
-3. `src/runtime/confidenceEvaluator.ts`
-   负责按置信度决定 auto / warn / blocked
-4. `src/runtime/submissionEvaluator.ts`
-   负责决定当前是 ready、clarifying、blocked 还是 review/generate
-5. `src/runtime/workbench.ts`
-   负责把所有状态聚合成单一工作台视图
-6. `src/runtime/delivery.ts`
-   负责 submit pipeline、artifact 写回和 handoff
-7. `src/runtime/generator.ts`
-   负责 compile gate 和受控生成
-8. `src/extension.ts`
-   负责把 workbench 渲染成 VS Code 交互面板
+1. 始终先改规格文档，再让系统投影为结构状态
+2. 把结构状态当作审查和校验底座，而不是主编辑界面
+3. 所有 blocker 都先进入 feedback report，再讨论如何处理
+4. 所有重要取舍都先进入 decision record，再继续实现
+5. compile gate 不只是技术检查，更是交付边界契约
 
-换句话说，这个项目现在的本质不是前端应用，而是一套以 artifact 为中心的 runtime 工作流系统。
+## 7. 优化建议
 
-## 7. 当前实现边界
+当前仓库若要进一步贴近 Spec-first 日常工作流，最值得优先做的是：
 
-理解边界很重要，否则容易把“设计中的能力”误以为“已经落地的能力”。
+1. 把规格文档模板和章节约束再收紧，减少自由文本导致的歧义
+2. 让 workbench 更明确地区分“可自动收敛”“必须确认”“必须回流”三类动作
+3. 让 handoff package 在 UI 中始终可见，减少提交后状态丢失
+4. 把 feedback report 的证据结构进一步标准化，减少“看起来像问题，但无法复现”的反馈
+5. 逐步把对外术语统一到 Spec-first 口径，减少用户接触 Intent IR 历史命名
 
-当前已经落地：
+## 8. 结论
 
-1. 从 readable 到 structured 的最小闭环
-2. proposal / diff / materialize / sync
-3. workbench 聚合
-4. submit review 与 artifact 输出
-5. compile gate 与受控生成
-6. VS Code 面板上的最小交互操作
-7. provider 级 LLM 配置 UI
-
-当前尚未落地：
-
-1. 真实 WebUI
-2. 真实 HTTP 后端服务
-3. 真实队列与异步作业系统
-4. provider 配置到运行时执行器的接线
-5. 真正的 Git commit / PR 自动执行
-6. 完整的 OpenCode 执行闭环
-
-因此当前最佳理解方式是：
-
-1. runtime 已经比较完整
-2. UI 和执行器还处于接线阶段
-
-## 8. 优化建议
-
-下面的建议按优先级排序，优先做前四项收益最大。
-
-### 8.1 P0：统一后端服务入口
-
-当前 CLI、VS Code 扩展和未来 WebUI 都围绕同一批 runtime 模块工作，但还没有真正统一成一个服务层。
-
-建议：
-
-1. 先把 `load-workbench`、`submit-review`、`plan-delivery` 做成真实 HTTP API
-2. CLI 和扩展都优先改成调用同一层 service contract，而不是各自直连 runtime
-
-收益：
-
-1. 降低逻辑分叉
-2. 为 WebUI 和 OpenCode 输出接入打基础
-3. 更容易加日志、鉴权和作业状态管理
-
-### 8.2 P0：把 provider 配置真正接到执行器
-
-当前 provider 配置已经能在 UI 中编辑，但仍未进入 generator、orchestrator 或 submission pipeline 的真实执行链。
-
-建议：
-
-1. 先把当前 provider 配置归一化成统一 profile
-2. 再把 clarification 和 codegen 两类任务接到实际执行器
-3. 保证执行结果只通过 artifact 回写，而不是直接覆盖结构层
-
-收益：
-
-1. UI 配置终于变成可执行能力
-2. 可以真正验证 OpenCode / 多 provider 路由是否有效
-
-### 8.3 P0：补齐作业事件流，支持 WebUI 与长任务
-
-当前 submit 和 generate 都更像本地函数调用，不适合直接支撑 WebUI 的长时任务展示。
-
-建议：
-
-1. 为 `clarification`、`generation-jobs` 引入 job id
-2. 用 SSE 或 WebSocket 推送阶段状态、日志、tool call、verification 结果
-3. 把最终结果落回 workbench 可读的 artifact
-
-收益：
-
-1. WebUI 可以实时展示执行过程
-2. OpenCode 输出能稳定转成前端可消费的事件流
-
-### 8.4 P0：把 submit review 与 generate 解耦成两段明确流程
-
-当前 submit pipeline 已经能带着 compilation spec 继续往 generate 走，但从治理角度看，这两段最好显式分开。
-
-建议：
-
-1. `submit-review` 只负责评估、补齐 artifact、生成 handoff
-2. `generate-code` 单独作为 compile-gated 异步作业
-
-收益：
-
-1. 更容易排查阻塞点
-2. 更适合接入队列和权限控制
-3. 用户更容易理解“为什么现在还不能生成”
-
-### 8.5 P1：为 workbench 引入增量刷新与缓存
-
-当前每次刷新都重新读取文件、解析 readable、重建聚合视图。规模扩大后，这会变成明显瓶颈。
-
-建议：
-
-1. 按 artifact 文件时间戳做缓存
-2. 只在某个 artifact 变化时重算相关 panel
-3. 为 large workspace 预留异步刷新机制
-
-收益：
-
-1. VS Code 工作台会更顺滑
-2. 后续 WebUI 首屏更快
-
-### 8.6 P1：强化 artifact 生命周期和快照策略
-
-当前 artifact 已经有状态字段，但还缺少统一的版本快照和幂等写回策略。
-
-建议：
-
-1. 所有写回都保留时间戳和来源
-2. 引入 snapshot / revision id
-3. 保证 feedback、decision、handoff 都能追溯到对应的 structured candidate
-
-收益：
-
-1. 审计更清晰
-2. 更适合多轮 review 和后续多人协作
-
-### 8.7 P1：真正打通 Git / PR 自动化
-
-现在交付计划已经存在，但只停在“生成计划和草稿”。
-
-建议：
-
-1. 增加 branch 创建、patch 应用、commit、PR draft 生成的真实执行器
-2. 让 handoff package 能与 Git 事件一一对应
-
-收益：
-
-1. 从“规划交付”走向“执行交付”
-2. delivery panel 不再只是说明性 UI
-
-### 8.8 P2：加强可观测性与历史聚合
-
-当前已经有 review history，但还没有形成统一的流程观测面板。
-
-建议：
-
-1. 记录每次 submit、generate、decision、feedback 处理的耗时和结果
-2. 聚合成 timeline 或 execution trace
-3. 为 WebUI 和后台运维提供问题排查入口
-
-收益：
-
-1. 更容易定位阻塞和回归
-2. 更容易分析哪些步骤最耗时、最不稳定
-
-## 9. 结论
-
-SpecStudio 当前最值得把握的，不是某个单独命令，而是这条治理链：
-
-1. 用 Markdown 承接模糊需求
-2. 用 Intent IR 维护结构真相
-3. 用 workbench 聚合审查入口
-4. 用 feedback / decision / handoff 管治理与交付
-5. 用 compile gate 控制生成边界
-
-如果按这个思路继续往前推进，这个仓库最自然的演化方向就是：
-
-1. runtime 保持为确定性内核
-2. 服务层统一对外 API
-3. OpenCode 之类的执行器只负责 agent / tool / patch 执行
-4. WebUI 只消费事件流和 artifact，不直接成为系统真相源
+SpecStudio 的操作流程不应再理解为“用户维护 IR，系统据此生成代码”，而应理解为“用户维护规格文档，系统用结构状态和治理 artifact 支撑审查、交付与回流”。只要这个边界始终清晰，当前 CLI、workbench、delivery 和 backend adapter 底座都可以继续沿着 Spec-first 方向演进。
